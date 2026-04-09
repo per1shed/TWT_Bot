@@ -1,0 +1,53 @@
+# main.py - главный файл для запуска бота
+import asyncio
+import logging
+from aiogram import Dispatcher
+from aiogram.fsm.storage.memory import MemoryStorage
+from handlers import start, subjects, tasks, team, reset
+from handlers.reminder import check_reminders
+from bot import bot, close_bot, log_bot_info
+
+# Настройка логирования
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+async def main():
+    print("🚀 Запуск TWT Bot...")
+    
+    # Выводим информацию о боте
+    await log_bot_info()
+    
+    # Создаем диспетчер
+    dp = Dispatcher(storage=MemoryStorage())
+    
+    # Подключаем все роутеры
+    dp.include_router(start.router)
+    dp.include_router(subjects.router)
+    dp.include_router(tasks.router)
+    dp.include_router(team.router)
+    dp.include_router(reset.router)
+    
+    print("✅ Бот готов к работе!")
+    print("=" * 50)
+    
+    # Запускаем фоновую проверку напоминаний
+    asyncio.create_task(check_reminders())
+    print("⏰ Система напоминаний запущена!")
+    
+    try:
+        # Очищаем webhook и запускаем polling
+        await bot.delete_webhook(drop_pending_updates=True)
+        await dp.start_polling(bot)
+    except KeyboardInterrupt:
+        print("\n👋 Бот остановлен")
+    finally:
+        await close_bot()
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n👋 Программа завершена")

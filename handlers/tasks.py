@@ -5,6 +5,7 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task
 from datetime import datetime, timedelta
 from keyboards.inline import get_date_calendar_keyboard, get_time_keyboard, get_main_keyboard
+from bot import bot
 
 router = Router()
 
@@ -114,12 +115,10 @@ async def send_task_list(user_id, subject_id, task_type, message_text):
         [InlineKeyboardButton(text="🔙 Назад", callback_data=f"subject_{subject_id}")]
     ])
     
-    from aiogram import Bot
-    from config import BOT_TOKEN
-    bot = Bot(token=BOT_TOKEN)
+    # Используем единого бота вместо создания нового
     await bot.send_message(user_id, message_text, parse_mode="Markdown")
     await bot.send_message(user_id, text, reply_markup=keyboard)
-    await bot.session.close()
+    # НЕ вызываем bot.session.close()
     session.close()
 
 @router.callback_query(lambda c: c.data == "my_tasks")

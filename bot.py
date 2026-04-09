@@ -1,50 +1,30 @@
-import asyncio
-import logging
-from aiogram import Bot, Dispatcher
+# bot.py - максимально простой экземпляр бота
+from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
-from aiogram.fsm.storage.memory import MemoryStorage
 from config import BOT_TOKEN
-from handlers import start, subjects, tasks, team, reset, reminder
+import logging
 
-# Настройка логирования
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+logger = logging.getLogger(__name__)
+
+# Создаем бота стандартным способом
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode="HTML")
 )
 
-async def main():
-    print("🚀 Запуск TWT Bot...")
-    
-    bot = Bot(
-        token=BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode="HTML")
-    )
-    
-    dp = Dispatcher(storage=MemoryStorage())
-    
-    dp.include_router(start.router)
-    dp.include_router(subjects.router)
-    dp.include_router(tasks.router)
-    dp.include_router(team.router)
-    dp.include_router(reset.router)
-    
-    print("✅ Бот готов к работе!")
-    print("=" * 50)
-    
-    # Запускаем фоновый процесс проверки напоминаний
-    asyncio.create_task(reminder.check_reminders())
-    print("⏰ Система напоминаний запущена!")
-    
+async def close_bot():
+    """Закрывает сессию бота"""
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
-        await dp.start_polling(bot)
-    except KeyboardInterrupt:
-        print("\n👋 Бот остановлен")
-    finally:
         await bot.session.close()
+        logger.info("✅ Сессия бота закрыта")
+    except Exception as e:
+        logger.error(f"Ошибка при закрытии сессии бота: {e}")
 
-if __name__ == "__main__":
+async def log_bot_info():
+    """Выводит информацию о боте"""
     try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("\n👋 Программа завершена")
+        me = await bot.get_me()
+        logger.info(f"🤖 Бот: {me.full_name} (@{me.username})")
+        logger.info(f"🆔 ID бота: {me.id}")
+    except Exception as e:
+        logger.error(f"Не удалось получить информацию о боте: {e}")

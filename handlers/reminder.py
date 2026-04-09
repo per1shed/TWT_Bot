@@ -1,11 +1,8 @@
-from aiogram import Router, types
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
+# handlers/reminder.py
 from datetime import datetime, timedelta
-from models import SessionLocal, Task, User, Subject
 import asyncio
-
-router = Router()
+from models import SessionLocal, Task, Subject
+from bot import bot
 
 async def check_reminders():
     """Фоновый процесс проверки напоминаний ТОЛЬКО для индивидуальных работ"""
@@ -29,9 +26,6 @@ async def check_reminders():
                     session.commit()
                     
                     subject = session.query(Subject).filter_by(id=task.subject_id).first()
-                    from aiogram import Bot
-                    from config import BOT_TOKEN
-                    bot = Bot(token=BOT_TOKEN)
                     
                     await bot.send_message(
                         task.user_id,
@@ -44,7 +38,7 @@ async def check_reminders():
                         f"Не забудьте выполнить и сдать работу!",
                         parse_mode="Markdown"
                     )
-                    await bot.session.close()
+                    # НЕ закрываем сессию бота - она общая!
             
             session.close()
         except Exception as e:

@@ -3,6 +3,9 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 from datetime import datetime
 from config import DATABASE_PATH
+from contextlib import contextmanager
+from typing import Generator
+from sqlalchemy.orm import Session
 
 DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
 Base = declarative_base()
@@ -88,3 +91,15 @@ Base.metadata.create_all(engine)
 SessionLocal = sessionmaker(bind=engine)
 
 print("✅ База данных готова")
+
+def get_db() -> Generator[Session, None, None]:
+    """Контекстный менеджер для работы с БД"""
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()

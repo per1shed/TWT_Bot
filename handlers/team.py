@@ -7,6 +7,7 @@ from datetime import datetime
 from keyboards.inline import get_team_task_status_keyboard, get_main_keyboard, get_teams_keyboard, get_teams_menu_keyboard
 import secrets
 import string
+from bot import bot
 
 router = Router()
 
@@ -107,12 +108,10 @@ async def send_team_task_list(team_id, user_id, message_text):
     
     keyboard = get_team_tasks_keyboard(team_tasks, team_id)
     
-    from aiogram import Bot
-    from config import BOT_TOKEN
-    bot = Bot(token=BOT_TOKEN)
+    # Используем единого бота
     await bot.send_message(user_id, message_text, parse_mode="Markdown")
     await bot.send_message(user_id, text, reply_markup=keyboard)
-    await bot.session.close()
+    # НЕ закрываем сессию
     session.close()
 
 async def notify_team_members(team_id, message_text, exclude_user_id=None):
@@ -120,9 +119,6 @@ async def notify_team_members(team_id, message_text, exclude_user_id=None):
     session = SessionLocal()
     team = session.query(Team).filter_by(id=team_id).first()
     if team:
-        from aiogram import Bot
-        from config import BOT_TOKEN
-        bot = Bot(token=BOT_TOKEN)
         for member in team.members:
             if exclude_user_id and member.telegram_id == exclude_user_id:
                 continue
@@ -130,7 +126,7 @@ async def notify_team_members(team_id, message_text, exclude_user_id=None):
                 await bot.send_message(member.telegram_id, message_text, parse_mode="Markdown")
             except Exception as e:
                 print(f"Не удалось отправить сообщение пользователю {member.telegram_id}: {e}")
-        await bot.session.close()
+        # НЕ закрываем сессию бота
     session.close()
 
 @router.callback_query(lambda c: c.data == "my_teams")
