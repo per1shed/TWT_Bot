@@ -69,6 +69,7 @@ def get_team_actions_keyboard(team_id, team_name):
         [InlineKeyboardButton(text="👥 Участники", callback_data=f"team_members_{team_id}")],
         [InlineKeyboardButton(text="🔑 Код приглашения", callback_data=f"team_code_{team_id}")],
         [InlineKeyboardButton(text="➕ Добавить командную работу", callback_data=f"add_team_task_{team_id}")],
+        [InlineKeyboardButton(text="📁 Файлы", callback_data=f"team_files_{team_id}_0")],  # ← ЭТА СТРОКА
         [InlineKeyboardButton(text="🚪 Покинуть бригаду", callback_data=f"leave_team_{team_id}")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="my_teams")]
     ])

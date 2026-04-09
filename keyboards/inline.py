@@ -41,6 +41,7 @@ def get_subject_work_types_keyboard(subject_id, subject_name):
         [InlineKeyboardButton(text="📚 Классные работы", callback_data=f"subject_tasks_{subject_id}_classwork")],
         [InlineKeyboardButton(text="📝 Домашние задания", callback_data=f"subject_tasks_{subject_id}_homework")],
         [InlineKeyboardButton(text="➕ Добавить работу", callback_data=f"add_task_type_{subject_id}")],
+        [InlineKeyboardButton(text="📁 Файлы", callback_data=f"subject_files_{subject_id}_0")],
         [InlineKeyboardButton(text="❌ Удалить предмет", callback_data=f"delete_subject_{subject_id}")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="my_subjects")]
     ])

@@ -103,3 +103,43 @@ def get_db() -> Generator[Session, None, None]:
         raise
     finally:
         session.close()
+# Таблица для хранения файлов
+class File(Base):
+    __tablename__ = 'files'
+    id = Column(Integer, primary_key=True)
+    file_id = Column(String, nullable=False)  # Telegram file_id
+    file_name = Column(String, nullable=False)  # Оригинальное имя файла
+    file_size = Column(Integer, nullable=True)  # Размер в байтах
+    mime_type = Column(String, nullable=True)  # Тип файла
+    uploaded_by = Column(Integer, ForeignKey('users.id'), nullable=False)
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
+    
+    # К какой сущности привязан файл
+    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
+    team_id = Column(Integer, ForeignKey('teams.id'), nullable=True)
+    
+    # Связи
+    uploader = relationship("User", foreign_keys=[uploaded_by])
+    subject = relationship("Subject", back_populates="files")
+    team = relationship("Team", back_populates="files")
+
+# Добавляем связь в Subject
+Subject.files = relationship("File", back_populates="subject", cascade="all, delete-orphan")
+
+# Добавляем связь в Team
+Team.files = relationship("File", back_populates="team", cascade="all, delete-orphan")
+
+from contextlib import contextmanager
+
+@contextmanager
+def get_db():
+    """Контекстный менеджер для работы с БД"""
+    session = SessionLocal()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()

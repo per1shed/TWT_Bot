@@ -4,9 +4,8 @@ import logging
 import time
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from handlers import start, subjects, tasks, team, reset
+from handlers import start, subjects, tasks, team, reset, files, admin, team_files
 from handlers.reminder import check_reminders
-from handlers.admin import router as admin_router
 from bot import bot, close_bot, log_bot_info
 
 # Время запуска бота для uptime
@@ -36,13 +35,15 @@ async def main():
     # Создаем диспетчер
     dp = Dispatcher(storage=MemoryStorage())
     
-    # Подключаем все роутеры
+    # Подключаем все роутеры (ВАЖНО: files должен быть перед subjects!)
     dp.include_router(start.router)
+    dp.include_router(files.router)  # ← СНАЧАЛА files
     dp.include_router(subjects.router)
     dp.include_router(tasks.router)
     dp.include_router(team.router)
     dp.include_router(reset.router)
-    dp.include_router(admin_router)  # Добавляем админ-роутер
+    dp.include_router(admin.router)
+    dp.include_router(team_files.router)
     
     print("✅ Бот готов к работе!")
     print("=" * 50)
