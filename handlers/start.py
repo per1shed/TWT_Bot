@@ -23,11 +23,12 @@ async def cmd_start(message: types.Message, state: FSMContext):
     
     session.close()
     
+    # ВАЖНО: передаем user_id в функцию!
     await message.answer(
         f"👋 Привет, {message.from_user.first_name}!\n\n"
         "📚 Я TWT Bot - твой помощник!\n\n"
         "⬇️ Выберите действие:",
-        reply_markup=get_main_keyboard()
+        reply_markup=get_main_keyboard(message.from_user.id)  # ← Добавлен параметр
     )
 
 @router.callback_query(lambda c: c.data == "back_to_main")
@@ -35,6 +36,6 @@ async def back_to_main(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         "📋 Главное меню:",
-        reply_markup=get_main_keyboard()
+        reply_markup=get_main_keyboard(callback.from_user.id)  # ← Добавлен параметр
     )
     await callback.answer()

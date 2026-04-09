@@ -1,0 +1,557 @@
+import time
+import asyncio
+from aiogram import Router, types
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from datetime import datetime, timedelta
+from models import SessionLocal, User, Subject, Task, Team, TeamTask
+from config import ADMIN_IDS
+import logging
+import os
+import sys
+from bot import bot
+
+router = Router()
+
+# Проверка прав администратора
+def is_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
+
+# Время запуска (будет установлено из main.py)
+start_time = time.time()
+
+# Состояния для рассылки
+class BroadcastStates(StatesGroup):
+    waiting_for_message = State()
+    waiting_for_user_id = State()
+
+# Главное меню админа
+def get_admin_main_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
+        [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
+        [InlineKeyboardButton(text="📋 Логи ошибок", callback_data="admin_errors")],
+        [InlineKeyboardButton(text="💻 Системная информация", callback_data="admin_system")],
+        [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")]
+    ])
+
+# Клавиатура для выбора пользователя (с пагинацией)
+def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
+    buttons = []
+    session = SessionLocal()
+    per_page = 5
+    users = session.query(User).offset(page * per_page).limit(per_page).all()
+    
+    for user in users:
+        username = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
+        buttons.append([InlineKeyboardButton(text=f"👤 {username}", callback_data=f"admin_broadcast_select_user_{user.telegram_id}")])
+    
+    session.close()
+    
+    # Навигация
+    nav_buttons = []
+    if page > 0:
+        nav_buttons.append(InlineKeyboardButton(text="◀️", callback_data=f"admin_select_user_page_{page-1}"))
+    nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
+    if page < total_pages - 1:
+        nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_select_user_page_{page+1}"))
+    
+    if nav_buttons:
+        buttons.append(nav_buttons)
+    
+    buttons.append([InlineKeyboardButton(text="✏️ Ввести ID вручную", callback_data="admin_broadcast_manual_id")])
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="admin_broadcast")])
+    
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+# Клавиатура для отмены при вводе сообщения
+def get_cancel_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ Отменить рассылку", callback_data="admin_broadcast_cancel")]
+    ])
+
+# Клавиатура для простого списка пользователей (просмотр)
+def get_simple_users_keyboard(page: int = 0, total_pages: int = 1):
+    buttons = []
+    nav_buttons = []
+    if page > 0:
+        nav_buttons.append(InlineKeyboardButton(text="◀️", callback_data=f"admin_users_page_{page-1}"))
+    nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
+    if page < total_pages - 1:
+        nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_users_page_{page+1}"))
+    if nav_buttons:
+        buttons.append(nav_buttons)
+    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+@router.message(Command("admin"))
+async def admin_command(message: types.Message):
+    """Команда /admin - вход в админ-панель"""
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ У вас нет доступа к админ-панели!")
+        return
+    
+    await message.answer(
+        "👑 Админ-панель\n\nВыберите действие:",
+        reply_markup=get_admin_main_keyboard()
+    )
+
+@router.callback_query(lambda c: c.data == "admin_menu")
+async def admin_menu(callback: types.CallbackQuery):
+    """Возврат в главное меню админа"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await callback.message.edit_text(
+        "👑 Админ-панель\n\nВыберите действие:",
+        reply_markup=get_admin_main_keyboard()
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_stats")
+async def admin_stats(callback: types.CallbackQuery):
+    """Статистика бота"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    session = SessionLocal()
+    total_users = session.query(User).count()
+    total_subjects = session.query(Subject).count()
+    total_tasks = session.query(Task).count()
+    total_team_tasks = session.query(TeamTask).count()
+    total_teams = session.query(Team).count()
+    session.close()
+    
+    text = f"📊 Статистика бота\n\n"
+    text += f"👥 Пользователей: {total_users}\n"
+    text += f"📚 Предметов: {total_subjects}\n"
+    text += f"📝 Индивидуальных задач: {total_tasks}\n"
+    text += f"👥 Командных задач: {total_team_tasks}\n"
+    text += f"🏢 Бригад: {total_teams}"
+    
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+        ])
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_users")
+async def admin_users(callback: types.CallbackQuery):
+    """Список пользователей (простой просмотр)"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await show_simple_users_page(callback.message, 0)
+
+async def show_simple_users_page(message: types.Message, page: int):
+    """Показать страницу со списком пользователей (только просмотр)"""
+    session = SessionLocal()
+    per_page = 10
+    users = session.query(User).offset(page * per_page).limit(per_page).all()
+    total_users = session.query(User).count()
+    total_pages = (total_users + per_page - 1) // per_page
+    
+    if not users:
+        await message.edit_text("👥 Пользователи не найдены", reply_markup=get_simple_users_keyboard(page, total_pages))
+        session.close()
+        return
+    
+    text = "👥 Список пользователей:\n\n"
+    for i, user in enumerate(users, start=page * per_page + 1):
+        username = f"@{user.username}" if user.username else f"ID: {user.telegram_id}"
+        tasks_count = session.query(Task).filter_by(user_id=user.id).count()
+        text += f"{i}. {username}\n   📝 Задач: {tasks_count}\n"
+    
+    session.close()
+    await message.edit_text(text, reply_markup=get_simple_users_keyboard(page, total_pages))
+
+@router.callback_query(lambda c: c.data.startswith("admin_users_page_"))
+async def admin_users_page(callback: types.CallbackQuery):
+    """Пагинация списка пользователей (просмотр)"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    page = int(callback.data.split("_")[3])
+    await show_simple_users_page(callback.message, page)
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_errors")
+async def admin_errors(callback: types.CallbackQuery):
+    """Показать последние ошибки из логов"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    log_file = "bot.log"
+    
+    if not os.path.exists(log_file):
+        await callback.message.edit_text(
+            "📋 Логи ошибок\n\nФайл логов не найден.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+            ])
+        )
+        await callback.answer()
+        return
+    
+    try:
+        with open(log_file, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+            error_lines = [line for line in lines if 'ERROR' in line or 'Exception' in line]
+            last_errors = error_lines[-10:] if error_lines else ["Нет ошибок"]
+        
+        text = "📋 Последние ошибки:\n\n" + "\n".join(last_errors[-10:])
+        
+        await callback.message.edit_text(
+            text[:4000],
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Обновить", callback_data="admin_errors")],
+                [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+            ])
+        )
+    except Exception as e:
+        await callback.message.edit_text(
+            f"❌ Ошибка при чтении логов: {e}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+            ])
+        )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_system")
+async def admin_system(callback: types.CallbackQuery):
+    """Системная информация"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    uptime_seconds = int(time.time() - start_time)
+    uptime_days = uptime_seconds // 86400
+    uptime_hours = (uptime_seconds % 86400) // 3600
+    uptime_minutes = (uptime_seconds % 3600) // 60
+    
+    from config import DATABASE_PATH
+    db_size = os.path.getsize(DATABASE_PATH) if os.path.exists(DATABASE_PATH) else 0
+    db_size_mb = db_size / (1024 * 1024)
+    
+    text = f"💻 Системная информация\n\n"
+    text += f"⏰ Uptime: {uptime_days}д {uptime_hours}ч {uptime_minutes}м\n"
+    text += f"💾 База данных: {db_size_mb:.2f} MB\n"
+    text += f"👑 Администраторов: {len(ADMIN_IDS)}\n"
+    text += f"🔧 Режим: Рабочий"
+    
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+        ])
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_broadcast")
+async def admin_broadcast(callback: types.CallbackQuery):
+    """Меню рассылки"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await callback.message.edit_text(
+        "📢 Рассылка\n\nВыберите тип рассылки:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📨 Всем пользователям", callback_data="admin_broadcast_all")],
+            [InlineKeyboardButton(text="👤 Конкретному пользователю", callback_data="admin_broadcast_select_user")],
+            [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_menu")]
+        ])
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_select_user")
+async def broadcast_select_user_start(callback: types.CallbackQuery):
+    """Начало выбора пользователя для рассылки"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    session = SessionLocal()
+    total_users = session.query(User).count()
+    per_page = 5
+    total_pages = (total_users + per_page - 1) // per_page if total_users > 0 else 1
+    session.close()
+    
+    if total_users == 0:
+        await callback.message.edit_text(
+            "👤 Нет зарегистрированных пользователей.\n\n"
+            "Пользователи появятся после команды /start",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Назад", callback_data="admin_broadcast")]
+            ])
+        )
+        await callback.answer()
+        return
+    
+    await callback.message.edit_text(
+        "👤 Выберите пользователя для рассылки:\n\n"
+        "Нажмите на пользователя из списка или введите ID вручную:",
+        reply_markup=get_select_user_keyboard(0, total_pages)
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data.startswith("admin_select_user_page_"))
+async def broadcast_users_page(callback: types.CallbackQuery):
+    """Пагинация списка пользователей для выбора"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    page = int(callback.data.split("_")[3])
+    session = SessionLocal()
+    total_users = session.query(User).count()
+    per_page = 5
+    total_pages = (total_users + per_page - 1) // per_page if total_users > 0 else 1
+    session.close()
+    
+    await callback.message.edit_text(
+        "👤 Выберите пользователя для рассылки:\n\n"
+        "Нажмите на пользователя из списка или введите ID вручную:",
+        reply_markup=get_select_user_keyboard(page, total_pages)
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data.startswith("admin_broadcast_select_user_"))
+async def broadcast_user_selected(callback: types.CallbackQuery, state: FSMContext):
+    """Пользователь выбран из списка"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    user_id = int(callback.data.split("_")[4])
+    
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=user_id).first()
+    username = f"@{user.username}" if user and user.username else f"ID: {user_id}"
+    session.close()
+    
+    await state.update_data(target_user_id=user_id)
+    await state.set_state(BroadcastStates.waiting_for_message)
+    
+    await callback.message.edit_text(
+        f"👤 Выбран пользователь: {username}\n\n"
+        f"📝 Введите сообщение для отправки:\n\n"
+        f"Поддерживается любой формат (текст, фото, видео и т.д.)\n\n"
+        f"Для отмены нажмите кнопку ниже:",
+        reply_markup=get_cancel_keyboard()
+    )
+    await callback.answer()
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_manual_id")
+async def broadcast_manual_id(callback: types.CallbackQuery, state: FSMContext):
+    """Ручной ввод ID пользователя"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await callback.message.edit_text(
+        "✏️ Введите Telegram ID пользователя:\n\n"
+        "Например: 123456789\n\n"
+        "Для отмены нажмите кнопку ниже:",
+        reply_markup=get_cancel_keyboard()
+    )
+    await state.set_state(BroadcastStates.waiting_for_user_id)
+    await callback.answer()
+
+@router.message(BroadcastStates.waiting_for_user_id)
+async def broadcast_user_get_id(message: types.Message, state: FSMContext):
+    """Получение ID пользователя (ручной ввод)"""
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Нет доступа!")
+        return
+    
+    # Проверяем, не команда ли это отмены
+    if message.text == "/cancel":
+        await state.clear()
+        await message.answer(
+            "❌ Рассылка отменена!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+            ])
+        )
+        return
+    
+    try:
+        user_id = int(message.text.strip())
+        
+        # Проверяем, существует ли пользователь
+        session = SessionLocal()
+        user = session.query(User).filter_by(telegram_id=user_id).first()
+        session.close()
+        
+        if not user:
+            await message.answer(
+                f"❌ Пользователь с ID {user_id} не найден в базе!\n\n"
+                f"Проверьте ID или выберите пользователя из списка.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🔙 К выбору пользователя", callback_data="admin_broadcast_select_user")]
+                ])
+            )
+            return
+        
+        await state.update_data(target_user_id=user_id)
+        await state.set_state(BroadcastStates.waiting_for_message)
+        
+        username = f"@{user.username}" if user.username else f"ID: {user_id}"
+        await message.answer(
+            f"👤 Выбран пользователь: {username}\n\n"
+            f"📝 Введите сообщение для отправки:\n\n"
+            f"Поддерживается любой формат (текст, фото, видео и т.д.)\n\n"
+            f"Для отмены нажмите кнопку ниже:",
+            reply_markup=get_cancel_keyboard()
+        )
+    except ValueError:
+        await message.answer(
+            "❌ Неверный ID! Введите число.\n\n"
+            "Попробуйте снова или нажмите кнопку отмены:",
+            reply_markup=get_cancel_keyboard()
+        )
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_all")
+async def broadcast_all_start(callback: types.CallbackQuery, state: FSMContext):
+    """Начало рассылки всем пользователям"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await state.set_state(BroadcastStates.waiting_for_message)
+    
+    await callback.message.edit_text(
+        "📢 Рассылка всем пользователям\n\n"
+        "Отправьте сообщение для рассылки.\n\n"
+        "Поддерживается любой формат (текст, фото, видео и т.д.)\n\n"
+        "Для отмены нажмите кнопку ниже:",
+        reply_markup=get_cancel_keyboard()
+    )
+    await callback.answer()
+
+@router.message(BroadcastStates.waiting_for_message)
+async def broadcast_send(message: types.Message, state: FSMContext):
+    """Отправка сообщения (всем или конкретному пользователю)"""
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Нет доступа!")
+        return
+    
+    # Проверяем, не команда ли это отмены
+    if message.text == "/cancel":
+        await state.clear()
+        await message.answer(
+            "❌ Рассылка отменена!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+            ])
+        )
+        return
+    
+    data = await state.get_data()
+    target_user_id = data.get("target_user_id")
+    
+    if target_user_id:
+        # Рассылка одному пользователю
+        try:
+            await bot.copy_message(
+                chat_id=target_user_id,
+                from_chat_id=message.chat.id,
+                message_id=message.message_id
+            )
+            
+            session = SessionLocal()
+            user = session.query(User).filter_by(telegram_id=target_user_id).first()
+            username = f"@{user.username}" if user and user.username else f"ID: {target_user_id}"
+            session.close()
+            
+            await message.answer(
+                f"✅ Сообщение успешно отправлено пользователю {username}!",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+                ])
+            )
+        except Exception as e:
+            await message.answer(
+                f"❌ Ошибка при отправке: {e}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+                ])
+            )
+    else:
+        # Рассылка всем пользователям
+        status_msg = await message.answer("🔄 Начинаю рассылку...")
+        
+        session = SessionLocal()
+        users = session.query(User).all()
+        total = len(users)
+        success = 0
+        failed = 0
+        
+        for user in users:
+            try:
+                await bot.copy_message(
+                    chat_id=user.telegram_id,
+                    from_chat_id=message.chat.id,
+                    message_id=message.message_id
+                )
+                success += 1
+            except Exception:
+                failed += 1
+            await asyncio.sleep(0.05)
+        
+        session.close()
+        
+        await status_msg.edit_text(
+            f"✅ Рассылка завершена!\n\n"
+            f"📨 Отправлено: {success}\n"
+            f"❌ Ошибок: {failed}\n"
+            f"👥 Всего пользователей: {total}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+            ])
+        )
+    
+    await state.clear()
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_cancel")
+async def cancel_broadcast_callback(callback: types.CallbackQuery, state: FSMContext):
+    """Отмена рассылки по кнопке"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    await state.clear()
+    await callback.message.edit_text(
+        "❌ Рассылка отменена!",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+        ])
+    )
+    await callback.answer()
+
+# Команда отмены (обрабатывается в broadcast_send, но добавим отдельно для других состояний)
+@router.message(Command("cancel"))
+async def cancel_command(message: types.Message, state: FSMContext):
+    """Отмена любой операции"""
+    current_state = await state.get_state()
+    if current_state:
+        await state.clear()
+        await message.answer(
+            "❌ Операция отменена!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔙 Вернуться в админ-панель", callback_data="admin_menu")]
+            ])
+        )
+    else:
+        await message.answer("Нет активной операции для отмены.")

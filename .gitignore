@@ -1,19 +1,33 @@
-# Python
+# Виртуальное окружение
+.venv/
+venv/
+ENV/
+env/
+
+# Файлы Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-*.egg-info/
-dist/
-build/
 
-# IDE
+# Файлы базы данных
+*.db
+*.sqlite
+*.sqlite3
+TWT_Bot.db
+
+# Логи
+*.log
+bot.log
+*.log.*
+
+# Конфигурация с секретными данными
+.env
+.env.local
+.env.production
+
+# Файлы IDE
 .vscode/
 .idea/
 *.swp
@@ -21,20 +35,44 @@ build/
 *~
 .DS_Store
 
-# Database - теперь с правильным названием
-*.db
-*.sqlite
-*.sqlite3
-TWT_Bot.db
+# Файлы проекта
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Bot
-.env
+# Временные файлы
+*.tmp
+*.temp
+*.bak
+
+# Файлы с токенами и ключами
 config_local.py
-bot_session.json
+secrets.py
+keys.py
 
-# Logs
-*.log
-logs/
+# Распакованные архивы
+*.zip
+*.tar.gz
+*.rar
 
-# OS
-Thumbs.db
+# Докер
+*.pid
+docker-compose.override.yml
+
+# Файлы отчета о покрытии кода
+htmlcov/
+.tox/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Файлы пакетов
+*.egg
+*.egg-info/
+dist/
+build/

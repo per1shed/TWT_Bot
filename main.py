@@ -1,18 +1,31 @@
 # main.py - главный файл для запуска бота
 import asyncio
 import logging
+import time
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 from handlers import start, subjects, tasks, team, reset
 from handlers.reminder import check_reminders
+from handlers.admin import router as admin_router
 from bot import bot, close_bot, log_bot_info
+
+# Время запуска бота для uptime
+start_time = time.time()
 
 # Настройка логирования
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('bot.log'),
+        logging.StreamHandler()
+    ]
 )
 logger = logging.getLogger(__name__)
+
+# Сохраняем start_time в глобальную переменную для доступа из admin
+import handlers.admin
+handlers.admin.start_time = start_time
 
 async def main():
     print("🚀 Запуск TWT Bot...")
@@ -29,6 +42,7 @@ async def main():
     dp.include_router(tasks.router)
     dp.include_router(team.router)
     dp.include_router(reset.router)
+    dp.include_router(admin_router)  # Добавляем админ-роутер
     
     print("✅ Бот готов к работе!")
     print("=" * 50)

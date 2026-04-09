@@ -1,13 +1,21 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from datetime import datetime, timedelta
+from config import ADMIN_IDS
 
-def get_main_keyboard():
-    return InlineKeyboardMarkup(inline_keyboard=[
+def get_main_keyboard(user_id: int = None):
+    """Главное меню с учетом прав администратора"""
+    buttons = [
         [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
         [InlineKeyboardButton(text="✅ Мои работы", callback_data="my_tasks")],
         [InlineKeyboardButton(text="👥 Бригады", callback_data="teams_menu")],
         [InlineKeyboardButton(text="🗑 Сбросить все данные", callback_data="reset_data")]
-    ])
+    ]
+    
+    # Добавляем кнопку админ-панели если пользователь админ
+    if user_id and user_id in ADMIN_IDS:
+        buttons.append([InlineKeyboardButton(text="👑 Админ-панель", callback_data="admin_menu")])
+    
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_teams_menu_keyboard():
     """Клавиатура меню бригад"""
@@ -27,7 +35,6 @@ def get_teams_keyboard(teams):
     buttons.append([InlineKeyboardButton(text="🔑 Вступить в бригаду", callback_data="join_team")])
     buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="teams_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
-
 
 def get_subject_work_types_keyboard(subject_id, subject_name):
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -146,7 +153,6 @@ def get_team_task_status_keyboard(task_id, team_id):
         [InlineKeyboardButton(text="🔙 Назад", callback_data=f"team_tasks_{team_id}")]
     ])
 
-
 def get_team_date_calendar_keyboard(year, month):
     """Генерация календаря для выбора даты (для командных работ)"""
     now = datetime.now()
@@ -193,7 +199,6 @@ def get_team_date_calendar_keyboard(year, month):
     buttons.append([InlineKeyboardButton(text="⏭️ Пропустить дедлайн", callback_data="team_skip_deadline")])
     
     return InlineKeyboardMarkup(inline_keyboard=buttons)
-
 
 def get_team_remind_time_keyboard(deadline):
     now = datetime.now()
