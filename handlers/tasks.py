@@ -4,7 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task
 from datetime import datetime, timedelta
-from keyboards.inline import get_date_calendar_keyboard, get_time_keyboard
+from keyboards.inline import get_date_calendar_keyboard, get_time_keyboard, get_main_keyboard
 
 router = Router()
 
@@ -279,6 +279,9 @@ async def save_task(message: types.Message, state: FSMContext):
     task_id = task.id
     session.close()
     
+    # ✅ ВАЖНО: сохраняем task_id в состояние
+    await state.update_data(task_id=task_id)
+    
     cat_emoji = CATEGORY_EMOJI.get(category, "📌")
     type_text = "📚 Классная работа" if task_type == "classwork" else "📝 Домашнее задание"
     
@@ -294,12 +297,14 @@ async def save_task(message: types.Message, state: FSMContext):
             [InlineKeyboardButton(text="⏭️ Пропустить", callback_data=f"skip_deadline_task_{subject_id}_{task_type}")]
         ])
     )
-    await state.clear()
+    # ❌ НЕ НАДО очищать состояние здесь!
+    # await state.clear()  # ← УБРАТЬ ЭТУ СТРОКУ!
 
 @router.callback_query(lambda c: c.data.startswith("set_deadline_task_"))
 async def set_deadline_task(callback: types.CallbackQuery, state: FSMContext):
     task_id = int(callback.data.split("_")[3])
-    await state.update_data(task_id=task_id, is_team=False)
+    await state.update_data(task_id=task_id)  # ← ДОЛЖНО БЫТЬ
+    await state.update_data(is_team=False)    # ← МОЖЕТ БЫТЬ НЕ ОБЯЗАТЕЛЬНО
     
     now = datetime.now()
     await callback.message.edit_text(
@@ -441,10 +446,23 @@ async def skip_deadline_task(callback: types.CallbackQuery):
 
 @router.callback_query(TaskStates.waiting_for_remind_time, lambda c: c.data.startswith("remind_"))
 async def process_remind_time(callback: types.CallbackQuery, state: FSMContext):
+    from keyboards.inline import get_main_keyboard
+    
     task_data = await state.get_data()
     task_id = task_data.get('task_id')
     deadline = task_data.get('deadline')
     now = datetime.now()
+    
+    # Проверяем, что task_id существует в состоянии
+    if not task_id:
+        await callback.message.edit_text(
+            "⚠️ Техническая ошибка: идентификатор работы не найден.\n\n"
+            "Пожалуйста, попробуйте добавить работу заново.",
+            reply_markup=get_main_keyboard()
+        )
+        await state.clear()
+        await callback.answer()
+        return
     
     remind_minutes = None
     if callback.data != "remind_none":
@@ -454,7 +472,7 @@ async def process_remind_time(callback: types.CallbackQuery, state: FSMContext):
         if remind_time < now:
             await callback.message.edit_text(
                 f"❌ Время напоминания ({remind_time.strftime('%d.%m.%Y %H:%M')}) уже прошло!\n\n"
-                f"Пожалуйста, выберите меньшее время до сдачи или другую дату.",
+                f"Пожалуйста, выберите меньшее время до сдачи.",
                 reply_markup=get_remind_time_keyboard(deadline)
             )
             await callback.answer()
@@ -462,12 +480,27 @@ async def process_remind_time(callback: types.CallbackQuery, state: FSMContext):
     
     session = SessionLocal()
     task = session.query(Task).filter_by(id=task_id).first()
-    if task:
-        task.deadline = deadline
-        task.remind_minutes = remind_minutes
-        session.commit()
-        subject_id = task.subject_id
-        task_type = task.task_type
+    
+    if not task:
+        session.close()
+        # ЭТА ОШИБКА НЕ ДОЛЖНА ВОЗНИКАТЬ В НОРМАЛЬНОЙ СИТУАЦИИ
+        # Если она возникает - значит проблема в коде
+        await callback.message.edit_text(
+            "⚠️ Техническая ошибка: работа не найдена в базе данных.\n\n"
+            f"ID работы: {task_id}\n\n"
+            "Пожалуйста, добавьте работу заново и сообщите разработчику об этой ошибке.",
+            reply_markup=get_main_keyboard()
+        )
+        await state.clear()
+        await callback.answer()
+        return
+    
+    # Нормальное выполнение
+    task.deadline = deadline
+    task.remind_minutes = remind_minutes
+    session.commit()
+    subject_id = task.subject_id
+    task_type = task.task_type
     session.close()
     
     remind_text = f"за {remind_minutes} минут" if remind_minutes else "не будет"

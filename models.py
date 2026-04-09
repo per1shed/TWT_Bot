@@ -7,6 +7,7 @@ from config import DATABASE_PATH
 DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
 Base = declarative_base()
 
+# Таблица связи многие-ко-многим
 user_team_association = Table(
     'user_team_association',
     Base.metadata,
@@ -52,13 +53,13 @@ class Task(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String, nullable=False)
     category = Column(String, default="Упражнение")
-    task_type = Column(String, default="classwork")
+    task_type = Column(String, default="classwork")  # classwork - классная, homework - домашняя
     status = Column(String, default="not_done")
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     deadline = Column(DateTime, nullable=True)
-    remind_minutes = Column(Integer, nullable=True)  # За сколько минут напомнить
+    remind_minutes = Column(Integer, nullable=True)
     reminder_sent = Column(Boolean, default=False)
     
     user = relationship("User", back_populates="tasks")
@@ -75,14 +76,13 @@ class TeamTask(Base):
     subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
-    deadline = Column(DateTime, nullable=True)
-    remind_minutes = Column(Integer, nullable=True)
-    reminder_sent = Column(Boolean, default=False)
+    # deadline и remind_minutes удалены - в командных работах нет дедлайнов
     
     team = relationship("Team", back_populates="team_tasks")
     subject = relationship("Subject", back_populates="team_tasks")
     creator = relationship("User", foreign_keys=[created_by], back_populates="created_team_tasks")
 
+# Создаем базу данных
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 Base.metadata.create_all(engine)
 SessionLocal = sessionmaker(bind=engine)

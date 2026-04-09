@@ -147,4 +147,70 @@ def get_team_task_status_keyboard(task_id, team_id):
     ])
 
 
+def get_team_date_calendar_keyboard(year, month):
+    """Генерация календаря для выбора даты (для командных работ)"""
+    now = datetime.now()
+    first_day = datetime(year, month, 1)
+    start_weekday = first_day.weekday()
+    
+    if month == 12:
+        next_month = datetime(year + 1, 1, 1)
+    else:
+        next_month = datetime(year, month + 1, 1)
+    days_in_month = (next_month - first_day).days
+    
+    buttons = []
+    month_names = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+                   "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+    buttons.append([InlineKeyboardButton(text=f"📅 {month_names[month-1]} {year}", callback_data="ignore")])
+    
+    week_days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
+    buttons.append([InlineKeyboardButton(text=day, callback_data="ignore") for day in week_days])
+    
+    row = []
+    for _ in range(start_weekday):
+        row.append(InlineKeyboardButton(text=" ", callback_data="ignore"))
+    
+    for day in range(1, days_in_month + 1):
+        current_date = datetime(year, month, day)
+        if current_date.date() < now.date():
+            row.append(InlineKeyboardButton(text=f"🚫{day}", callback_data="ignore"))
+        else:
+            row.append(InlineKeyboardButton(text=str(day), callback_data=f"team_date_day_{day}"))
+        if len(row) == 7:
+            buttons.append(row)
+            row = []
+    
+    if row:
+        buttons.append(row)
+    
+    nav_buttons = [
+        InlineKeyboardButton(text="◀️", callback_data=f"team_date_prev_{year}_{month}"),
+        InlineKeyboardButton(text="Сегодня", callback_data="team_date_today"),
+        InlineKeyboardButton(text="▶️", callback_data=f"team_date_next_{year}_{month}")
+    ]
+    buttons.append(nav_buttons)
+    buttons.append([InlineKeyboardButton(text="⏭️ Пропустить дедлайн", callback_data="team_skip_deadline")])
+    
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
+
+def get_team_remind_time_keyboard(deadline):
+    now = datetime.now()
+    REMIND_OPTIONS = [
+        ("За 1 час", 60),
+        ("За 3 часа", 180),
+        ("За 6 часов", 360),
+        ("За 12 часов", 720),
+        ("За 1 день", 1440),
+        ("За 2 дня", 2880),
+        ("За 3 дня", 4320),
+        ("За 1 неделю", 10080)
+    ]
+    buttons = []
+    for name, minutes in REMIND_OPTIONS:
+        remind_time = deadline - timedelta(minutes=minutes)
+        if remind_time > now:
+            buttons.append([InlineKeyboardButton(text=name, callback_data=f"team_remind_{minutes}")])
+    buttons.append([InlineKeyboardButton(text="⏭️ Без напоминания", callback_data="team_remind_none")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
