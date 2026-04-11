@@ -129,7 +129,11 @@ async def show_all_tasks(callback: types.CallbackQuery):
     
     if not all_tasks:
         text = "📭 У вас пока нет работ.\n\nДобавьте их через раздел 'Мои предметы'"
-        await callback.message.edit_text(text)
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
+            [InlineKeyboardButton(text="🔙 В главное меню", callback_data="back_to_main")]
+        ])
+        await callback.message.edit_text(text, reply_markup=keyboard)
     else:
         text = "📚 *Все ваши работы:*\n\n"
         for i, task in enumerate(all_tasks, 1):

@@ -5,7 +5,7 @@ import time
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 from handlers import start, subjects, tasks, team, reset, files, admin, team_files
-from handlers.reminder import check_reminders
+from handlers.reminder import check_reminders, reminder_router, check_reminders, reminder_router
 from bot import bot, close_bot, log_bot_info
 
 # Время запуска бота для uptime
@@ -43,7 +43,9 @@ async def main():
     dp.include_router(team.router)
     dp.include_router(reset.router)
     dp.include_router(admin.router)
+    dp.include_router(reminder_router)
     dp.include_router(team_files.router)
+
     
     print("✅ Бот готов к работе!")
     print("=" * 50)

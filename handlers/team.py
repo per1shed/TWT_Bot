@@ -116,18 +116,18 @@ async def send_team_task_list(team_id, user_id, message_text):
     session.close()
 
 async def notify_team_members(team_id, message_text, exclude_user_id=None):
-    """Уведомление всех участников бригады"""
+    """Уведомление всех участников бригады, кроме exclude_user_id"""
     session = SessionLocal()
     team = session.query(Team).filter_by(id=team_id).first()
     if team:
         for member in team.members:
+            # Пропускаем только указанного пользователя
             if exclude_user_id and member.telegram_id == exclude_user_id:
                 continue
             try:
                 await bot.send_message(member.telegram_id, message_text, parse_mode="Markdown")
             except Exception as e:
                 print(f"Не удалось отправить сообщение пользователю {member.telegram_id}: {e}")
-        # НЕ закрываем сессию бота
     session.close()
 
 @router.callback_query(lambda c: c.data == "my_teams")
@@ -233,17 +233,37 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
         session.close()
         return
     
+    # Добавляем пользователя в бригаду
     user.teams.append(team)
     session.commit()
     
-    # Уведомление участников о новом члене
+    # Получаем имя пользователя для уведомлений
     username = user.username or f"id{user.telegram_id}"
-    await notify_team_members(
-        team.id,
-        f"👋 *{username}* присоединился(ась) к бригаде *{team.name}*!\n\n"
-        f"👥 Теперь в бригаде {len(team.members)} участников."
-    )
     
+    # Уведомление для ВСЕХ участников, КРОМЕ нового пользователя
+    notification_text = f"👋 *{username}* присоединился(ась) к бригаде *{team.name}*!\n\n👥 Теперь в бригаде {len(team.members)} участников."
+    
+    
+    
+    for member in team.members:
+        # Пропускаем нового пользователя - ему не нужно это уведомление
+        if member.telegram_id == message.from_user.id:
+            continue
+        
+        try:
+            # Отправляем уведомление
+            await bot.send_message(member.telegram_id, notification_text, parse_mode="Markdown")
+            
+            # Сразу после уведомления отправляем главное меню
+            await bot.send_message(
+                member.telegram_id,
+                "📋 Главное меню:",
+                reply_markup=get_main_keyboard(member.telegram_id)
+            )
+        except Exception as e:
+            print(f"Не удалось отправить сообщение пользователю {member.telegram_id}: {e}")
+    
+    # Ответ новому пользователю (его главное меню)
     await message.answer(
         f"✅ Вы вступили в бригаду *{team.name}*!\n\n"
         f"👥 Теперь вы можете:\n"
@@ -254,6 +274,7 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
         parse_mode="Markdown",
         reply_markup=get_after_action_keyboard(team.id)
     )
+    
     await state.clear()
     session.close()
 
@@ -504,10 +525,23 @@ async def leave_team(callback: types.CallbackQuery):
         session.commit()
         
         # Уведомляем участников о выходе
-        await notify_team_members(
-            team_id,
-            f"👋 *{username}* покинул(а) бригаду *{team.name}*!"
-        )
+        for member in team.members:
+            if member.telegram_id != callback.from_user.id:
+                try:
+                    await bot.send_message(
+                        member.telegram_id,
+                        f"👋 *{username}* покинул(а) бригаду *{team.name}!*",
+                        parse_mode="Markdown"
+                    )
+                    # ✅ Отправляем главное меню после уведомления
+                    from keyboards.inline import get_main_keyboard
+                    await bot.send_message(
+                        member.telegram_id,
+                        "📋 Главное меню:",
+                        reply_markup=get_main_keyboard(member.telegram_id)
+                    )
+                except Exception as e:
+                    print(f"Не удалось отправить сообщение {member.telegram_id}: {e}")
         
         if len(team.members) == 0:
             session.delete(team)
@@ -522,11 +556,6 @@ async def leave_team(callback: types.CallbackQuery):
                 f"✅ Вы покинули бригаду '{team.name}'.\n\nЧто дальше?",
                 reply_markup=get_teams_keyboard(user.teams)
             )
-    else:
-        await callback.message.edit_text(
-            "❌ Вы не состоите в этой бригаде.",
-            reply_markup=get_teams_keyboard(user.teams)
-        )
     
     session.close()
     await callback.answer()
