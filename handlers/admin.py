@@ -455,7 +455,7 @@ async def admin_broadcast(callback: types.CallbackQuery):
 
 
 def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
-    """Клавиатура выбора пользователя для рассылки"""
+    """Клавиатура выбора пользователя для рассылки с пагинацией"""
     from models import SessionLocal, User
     buttons = []
     session = SessionLocal()
@@ -469,12 +469,13 @@ def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
     
     session.close()
     
+    # Пагинация
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="◀️", callback_data=f"admin_select_user_page_{page-1}"))
+        nav_buttons.append(InlineKeyboardButton(text="◀️ Пред.", callback_data=f"admin_select_user_page_{page-1}"))
     nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_select_user_page_{page+1}"))
+        nav_buttons.append(InlineKeyboardButton(text="След. ▶️", callback_data=f"admin_select_user_page_{page+1}"))
     
     if nav_buttons:
         buttons.append(nav_buttons)
@@ -537,6 +538,7 @@ async def broadcast_users_page(callback: types.CallbackQuery):
     total_pages = (total_users + per_page - 1) // per_page if total_users > 0 else 1
     session.close()
     
+    # Обновляем сообщение (редактируем, а не отправляем новое)
     await callback.message.edit_text(
         "👤 Выберите пользователя для рассылки:",
         reply_markup=get_select_user_keyboard(page, total_pages)
