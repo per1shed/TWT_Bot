@@ -9,6 +9,7 @@ router = Router()
 class SubjectStates(StatesGroup):
     waiting_for_subject_name = State()
 
+# ✅ ВСЕ 4 СТАТУСА
 STATUS_EMOJI = {
     "not_done": "❌",
     "done_not_submitted": "✅⏳",
@@ -18,11 +19,7 @@ STATUS_EMOJI = {
 
 CATEGORY_EMOJI = {
     "Упражнение": "📝",
-    "Лабораторная работа": "🔬",
-    "Курсовая работа": "📖",
-    "Проект": "📊",
-    "Тест": "✏️",
-    "Экзамен": "🎓"
+    "Лабораторная работа": "🔬"
 }
 
 @router.callback_query(lambda c: c.data == "my_subjects")
@@ -37,21 +34,18 @@ async def show_subjects(callback: types.CallbackQuery, state: FSMContext):
         text = "📭 У вас пока нет предметов."
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="➕ Добавить предмет", callback_data="add_subject")],
-            [InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")]
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
         ])
     else:
-        text = "📚 Ваши предметы:\n\n"
+        text = "📚 ВАШИ ПРЕДМЕТЫ:\n\n"
         for i, subject in enumerate(subjects, 1):
-            classwork_count = session.query(Task).filter_by(subject_id=subject.id, task_type="classwork").count()
-            homework_count = session.query(Task).filter_by(subject_id=subject.id, task_type="homework").count()
-            text += f"{i}. {subject.name}\n   📚 Классные: {classwork_count} | 📝 Домашние: {homework_count}\n\n"
+            text += f"{i}. {subject.name}\n"
         
-        # Каждый предмет на новой строке
         buttons = []
         for subject in subjects:
             buttons.append([InlineKeyboardButton(text=f"📘 {subject.name}", callback_data=f"subject_{subject.id}")])
         buttons.append([InlineKeyboardButton(text="➕ Добавить предмет", callback_data="add_subject")])
-        buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data="back_to_main")])
+        buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
         keyboard = InlineKeyboardMarkup(inline_keyboard=buttons)
     
     await callback.message.edit_text(text, reply_markup=keyboard)
@@ -59,7 +53,8 @@ async def show_subjects(callback: types.CallbackQuery, state: FSMContext):
     session.close()
 
 @router.callback_query(lambda c: c.data.startswith("subject_") and not c.data.startswith("subject_tasks_"))
-async def show_subject_actions(callback: types.CallbackQuery):
+async def show_subject_tasks(callback: types.CallbackQuery):
+    """Показываем ВСЕ задачи предмета сразу (без выбора типа работ)"""
     subject_id = int(callback.data.split("_")[1])
     session = SessionLocal()
     subject = session.query(Subject).filter_by(id=subject_id).first()
@@ -70,19 +65,49 @@ async def show_subject_actions(callback: types.CallbackQuery):
         session.close()
         return
     
-    classwork_count = session.query(Task).filter_by(subject_id=subject_id, task_type="classwork").count()
-    homework_count = session.query(Task).filter_by(subject_id=subject_id, task_type="homework").count()
+    # Получаем все задачи предмета
+    all_tasks = session.query(Task).filter_by(subject_id=subject_id).all()
+    classwork_tasks = [t for t in all_tasks if t.task_type == "classwork"]
+    homework_tasks = [t for t in all_tasks if t.task_type == "homework"]
     
+    # Формируем текст со ВСЕМИ задачами
     text = f"📘 *{subject.name}*\n\n"
-    text += f"📚 Классные работы: {classwork_count}\n"
-    text += f"📝 Домашние задания: {homework_count}\n\n"
-    text += "Выберите тип работ:"
     
-    from keyboards.inline import get_subject_work_types_keyboard
+    if not all_tasks:
+        text += "📭 Нет задач.\n\n"
+    else:
+        # Классные работы
+        if classwork_tasks:
+            text += "📚 КЛАССНЫЕ РАБОТЫ:\n"
+            for i, task in enumerate(classwork_tasks, 1):
+                status_emoji = STATUS_EMOJI.get(task.status, "❌")
+                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
+                text += f"{i}. {status_emoji} {task.name}\n"
+            text += "\n"
+        
+        # Домашние задания
+        if homework_tasks:
+            text += "📝 ДОМАШНИЕ ЗАДАНИЯ:\n"
+            for i, task in enumerate(homework_tasks, 1):
+                status_emoji = STATUS_EMOJI.get(task.status, "❌")
+                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
+                text += f"{i}. {status_emoji} {task.name}\n"
+            text += "\n"
+    
+    # Клавиатура с действиями
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_task_to_subject_{subject_id}")],
+        [InlineKeyboardButton(text="✏️ Изменить статус", callback_data=f"edit_task_{subject_id}")],
+        [InlineKeyboardButton(text="📁 Файлы", callback_data=f"subject_files_{subject_id}_0")],
+        [InlineKeyboardButton(text="❌ Удалить предмет", callback_data=f"delete_subject_{subject_id}")],
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="my_subjects")],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+    ])
+    
     await callback.message.edit_text(
         text,
         parse_mode="Markdown",
-        reply_markup=get_subject_work_types_keyboard(subject_id, subject.name)
+        reply_markup=keyboard
     )
     await callback.answer()
     session.close()
@@ -103,10 +128,13 @@ async def add_subject_name(message: types.Message, state: FSMContext):
     session.commit()
     session.close()
     
-    from keyboards.inline import get_after_add_keyboard
+    # ✅ После добавления — сразу показываем список предметов
     await message.answer(
-        f"✅ Предмет '{message.text}' добавлен!\n\nЧто дальше?",
-        reply_markup=get_after_add_keyboard()
+        f"✅ Предмет '{message.text}' добавлен!",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+        ])
     )
     await state.clear()
 
@@ -121,10 +149,12 @@ async def delete_subject(callback: types.CallbackQuery):
         session.delete(subject)
         session.commit()
         
-        from keyboards.inline import get_after_add_keyboard
         await callback.message.edit_text(
-            f"✅ Предмет '{subject_name}' удален!\n\nЧто дальше?",
-            reply_markup=get_after_add_keyboard()
+            f"✅ Предмет '{subject_name}' удален!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
+                [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+            ])
         )
     
     session.close()

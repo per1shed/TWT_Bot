@@ -6,6 +6,7 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 DATABASE_PATH = os.path.join(PROJECT_ROOT, "TWT_Bot.db")
+WELCOME_STICKER = os.getenv("WELCOME_STICKER")
 
 # Чтение ADMIN_IDS из .env
 # Ожидаем строку вида: "8747990490,123456789,987654321"

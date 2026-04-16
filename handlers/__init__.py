@@ -1,3 +1,9 @@
-from . import start, subjects, tasks, team, reset, reminder, files, admin, team_files
-
-__all__ = ['start', 'subjects', 'tasks', 'team', 'reset', 'reminder', 'files', 'admin', 'team_files']
+from . import start
+from . import subjects
+from . import tasks
+from . import team
+from . import reset
+from . import files
+from . import admin
+from . import team_files
+from . import settings
