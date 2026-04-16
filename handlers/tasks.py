@@ -2,7 +2,7 @@ from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from models import SessionLocal, User, Subject, Task
+from models import SessionLocal, User, Subject, Task, File, Team
 from bot import bot
 
 router = Router()
@@ -392,3 +392,300 @@ async def notify_user(user_id, message_text, send_menu=False):
             )
     except Exception as e:
         print(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
+
+
+@router.callback_query(lambda c: c.data == "my_files_and_tasks")
+async def my_files_and_tasks(callback: types.CallbackQuery):
+    """Показать все файлы и задачи пользователя (группировка по предметам/бригадам)"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    
+    if not user:
+        await callback.answer("Пользователь не найден", show_alert=True)
+        session.close()
+        return
+    
+    # Получаем все предметы пользователя
+    subjects = session.query(Subject).filter_by(user_id=user.id).all()
+    
+    # Получаем все бригады пользователя
+    teams = user.teams
+    
+    # Формируем текст
+    text = "📁 МОИ ФАЙЛЫ И ЗАДАЧИ\n\n"
+    
+    # ===== ЗАДАЧИ ПО ПРЕДМЕТАМ =====
+    if subjects:
+        text += "📝 ЗАДАЧИ:\n"
+        for subject in subjects:
+            # Получаем задачи предмета
+            subject_tasks = session.query(Task).filter_by(subject_id=subject.id, user_id=user.id).all()
+            if subject_tasks:
+                # Сортируем: сначала невыполненные
+                not_done = [t for t in subject_tasks if t.status == "not_done"]
+                done = [t for t in subject_tasks if t.status != "not_done"]
+                sorted_tasks = not_done + done
+                
+                text += f"\n📘 {subject.name}:\n"
+                for task in sorted_tasks:
+                    status_emoji = STATUS_EMOJI.get(task.status, "❌")
+                    text += f"   {status_emoji} {task.name} | {task.category}\n"
+    else:
+        text += "📝 ЗАДАЧИ: нет\n"
+    
+    text += "\n"
+    
+    # ===== ФАЙЛЫ ПО ПРЕДМЕТАМ =====
+    if subjects:
+        text += "📚 ФАЙЛЫ ПРЕДМЕТОВ:\n"
+        for subject in subjects:
+            subject_files = session.query(File).filter_by(subject_id=subject.id, uploaded_by=user.id).all()
+            if subject_files:
+                text += f"\n📘 {subject.name}:\n"
+                for file in subject_files:
+                    file_size_kb = file.file_size / 1024 if file.file_size else 0
+                    size_str = f"{file_size_kb:.1f} KB" if file_size_kb < 1024 else f"{file_size_kb/1024:.1f} MB"
+                    text += f"   📄 {file.file_name} ({size_str})\n"
+                    text += f"   🔗 /download_{file.id}\n"
+    else:
+        text += "📚 ФАЙЛЫ ПРЕДМЕТОВ: нет\n"
+    
+    # ===== ФАЙЛЫ БРИГАД =====
+    if teams:
+        text += "\n👥 ФАЙЛЫ БРИГАД:\n"
+        for team in teams:
+            team_files = session.query(File).filter_by(team_id=team.id).all()
+            if team_files:
+                text += f"\n👥 {team.name}:\n"
+                for file in team_files:
+                    uploader = session.query(User).filter_by(id=file.uploaded_by).first()
+                    uploader_name = uploader.username if uploader else "?"
+                    file_size_kb = file.file_size / 1024 if file.file_size else 0
+                    size_str = f"{file_size_kb:.1f} KB" if file_size_kb < 1024 else f"{file_size_kb/1024:.1f} MB"
+                    text += f"   📄 {file.file_name} ({size_str}) от @{uploader_name}\n"
+                    text += f"   🔗 /download_{file.id}\n"
+    else:
+        text += "\n👥 ФАЙЛЫ БРИГАД: нет\n"
+    
+    # Клавиатура (без кнопки "◀️ Назад", так как она дублирует "🏠 Главное меню")
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file_menu")],
+        [InlineKeyboardButton(text="➕ Новая задача", callback_data="add_task_quick")],
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+    ])
+    
+    await callback.message.edit_text(text, reply_markup=keyboard)
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "upload_file_menu")
+async def upload_file_menu(callback: types.CallbackQuery):
+    """Меню выбора куда загрузить файл"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    subjects = session.query(Subject).filter_by(user_id=user.id).all()
+    teams = user.teams
+    
+    keyboard_buttons = []
+    
+    if subjects:
+        keyboard_buttons.append([InlineKeyboardButton(text="📚 В предмет", callback_data="upload_to_subject_select")])
+    if teams:
+        keyboard_buttons.append([InlineKeyboardButton(text="👥 В бригаду", callback_data="upload_to_team_select")])
+    
+    if not keyboard_buttons:
+        keyboard_buttons.append([InlineKeyboardButton(text="❌ Нет предметов и бригад", callback_data="ignore")])
+    
+    keyboard_buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="my_files_and_tasks")])
+    
+    await callback.message.edit_text(
+        "📎 КУДА ЗАГРУЗИТЬ ФАЙЛ?\n\n"
+        "Выберите место для загрузки:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_buttons)
+    )
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "upload_to_subject_select")
+async def upload_to_subject_select(callback: types.CallbackQuery):
+    """Выбор предмета для загрузки файла"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    subjects = session.query(Subject).filter_by(user_id=user.id).all()
+    
+    buttons = []
+    for subject in subjects:
+        buttons.append([InlineKeyboardButton(text=f"📘 {subject.name}", callback_data=f"upload_file_subject_{subject.id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="upload_file_menu")])
+    
+    await callback.message.edit_text(
+        "📚 ВЫБЕРИТЕ ПРЕДМЕТ:\n\n"
+        "В какой предмет загрузить файл?",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+    )
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "upload_to_team_select")
+async def upload_to_team_select(callback: types.CallbackQuery):
+    """Выбор бригады для загрузки файла"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    teams = user.teams
+    
+    buttons = []
+    for team in teams:
+        buttons.append([InlineKeyboardButton(text=f"👥 {team.name}", callback_data=f"upload_file_team_{team.id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="upload_file_menu")])
+    
+    await callback.message.edit_text(
+        "👥 ВЫБЕРИТЕ БРИГАДУ:\n\n"
+        "В какую бригаду загрузить файл?",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+    )
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "add_task_quick")
+async def add_task_quick(callback: types.CallbackQuery, state: FSMContext):
+    """Быстрое добавление задачи (выбор предмета)"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    subjects = session.query(Subject).filter_by(user_id=user.id).all()
+    
+    if not subjects:
+        await callback.message.edit_text(
+            "❌ У вас нет предметов.\n\n"
+            "Сначала создайте предмет в разделе «Мои предметы».",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
+                [InlineKeyboardButton(text="◀️ Назад", callback_data="my_files_and_tasks")]
+            ])
+        )
+        session.close()
+        await callback.answer()
+        return
+    
+    buttons = []
+    for subject in subjects:
+        buttons.append([InlineKeyboardButton(text=f"📘 {subject.name}", callback_data=f"quick_add_task_{subject.id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="my_files_and_tasks")])
+    
+    await callback.message.edit_text(
+        "➕ НОВАЯ ЗАДАЧА\n\n"
+        "Выберите предмет:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+    )
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data.startswith("quick_add_task_"))
+async def quick_add_task_subject_selected(callback: types.CallbackQuery, state: FSMContext):
+    """Предмет выбран, запрашиваем название задачи"""
+    subject_id = int(callback.data.split("_")[3])
+    await state.update_data(subject_id=subject_id)
+    
+    await callback.message.edit_text(
+        "📝 Введите название задачи:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="my_files_and_tasks")]
+        ])
+    )
+    await state.set_state(TaskStates.waiting_for_task_name)
+    await callback.answer()
+
+
+@router.message(lambda msg: msg.text and msg.text.startswith("/download_"))
+async def download_file_by_command(message: types.Message):
+    """Скачать файл по команде /download_123"""
+    try:
+        file_id = int(message.text.split("_")[1])
+    except (IndexError, ValueError):
+        await message.answer("❌ Неверный формат. Используйте: /download_123")
+        return
+    
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+    file = session.query(File).filter_by(id=file_id).first()
+    
+    if not file:
+        await message.answer("❌ Файл не найден")
+        session.close()
+        return
+    
+    # Проверяем доступ к файлу
+    has_access = False
+    
+    # Личный файл пользователя
+    if file.uploaded_by == user.id:
+        has_access = True
+    
+    # Файл из предмета пользователя
+    elif file.subject_id:
+        subject = session.query(Subject).filter_by(id=file.subject_id, user_id=user.id).first()
+        if subject:
+            has_access = True
+    
+    # Файл из бригады пользователя
+    elif file.team_id:
+        if file.team_id in [team.id for team in user.teams]:
+            has_access = True
+    
+    if not has_access:
+        await message.answer("❌ У вас нет доступа к этому файлу")
+        session.close()
+        return
+    
+    # Отправляем файл
+    try:
+        await bot.send_document(
+            message.from_user.id,
+            file.file_id,
+            caption=f"📄 {file.file_name}"
+        )
+    except Exception as e:
+        await message.answer(f"❌ Ошибка при скачивании: {e}")
+    
+    session.close()
+
+
+@router.callback_query(lambda c: c.data == "download_latest_file")
+async def download_latest_file(callback: types.CallbackQuery):
+    """Скачать последний загруженный файл"""
+    session = SessionLocal()
+    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+    
+    # Получаем личные файлы
+    personal_files = session.query(File).filter_by(uploaded_by=user.id).filter(File.subject_id.isnot(None)).all()
+    
+    # Получаем файлы из бригад
+    team_ids = [team.id for team in user.teams]
+    team_files = session.query(File).filter(File.team_id.in_(team_ids)).all() if team_ids else []
+    
+    all_files = personal_files + team_files
+    
+    if not all_files:
+        await callback.answer("У вас нет файлов", show_alert=True)
+        session.close()
+        return
+    
+    # Сортируем по дате и берём последний
+    all_files.sort(key=lambda x: x.uploaded_at, reverse=True)
+    latest_file = all_files[0]
+    
+    try:
+        await bot.send_document(
+            callback.from_user.id,
+            latest_file.file_id,
+            caption=f"📄 {latest_file.file_name}\n📅 Загружен: {latest_file.uploaded_at.strftime('%d.%m.%Y %H:%M')}"
+        )
+        await callback.answer("✅ Файл отправлен!")
+    except Exception as e:
+        await callback.answer(f"❌ Ошибка: {e}", show_alert=True)
+    
+    session.close()

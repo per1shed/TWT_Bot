@@ -4,11 +4,11 @@ from config import ADMIN_IDS
 # ==================== ОСНОВНЫЕ КЛАВИАТУРЫ ====================
 
 def get_main_keyboard(user_id: int = None):
-    """Главное меню (4 кнопки + админка для ADMIN_IDS)"""
+    """Главное меню бота (4 кнопки)"""
     buttons = [
         [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
-        [InlineKeyboardButton(text="✅ Мои работы", callback_data="my_tasks")],
-        [InlineKeyboardButton(text="👥 Бригады", callback_data="teams_menu")],  
+        [InlineKeyboardButton(text="📁 Мои файлы и задачи", callback_data="my_files_and_tasks")],
+        [InlineKeyboardButton(text="👥 Бригады", callback_data="teams_menu")],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings_menu")],
     ]
     
@@ -75,7 +75,6 @@ def get_teams_menu_keyboard():
         [InlineKeyboardButton(text="👥 Мои бригады", callback_data="my_teams")],
         [InlineKeyboardButton(text="➕ Создать бригаду", callback_data="create_team")],
         [InlineKeyboardButton(text="🔑 Вступить в бригаду", callback_data="join_team")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="back_to_main")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 
@@ -217,8 +216,8 @@ def get_cancel_upload_keyboard():
 def get_settings_keyboard():
     """Клавиатура меню настроек"""
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support_menu")],
         [InlineKeyboardButton(text="⚠️ Сбросить все данные", callback_data="reset_data")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="back_to_main")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 
@@ -241,7 +240,6 @@ def get_admin_main_keyboard():
         [InlineKeyboardButton(text="📋 Логи ошибок", callback_data="admin_errors")],
         [InlineKeyboardButton(text="💻 Системная информация", callback_data="admin_system")],
         [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="back_to_main")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 

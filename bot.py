@@ -16,7 +16,7 @@ async def close_bot():
     """Закрывает сессию бота"""
     try:
         await bot.session.close()
-        logger.info("✅ Сессия бота закрыта")
+        logger.info("❌ Сессия бота закрыта")
     except Exception as e:
         logger.error(f"Ошибка при закрытии сессии бота: {e}")
 

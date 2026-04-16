@@ -36,7 +36,6 @@ def get_admin_main_keyboard():
         [InlineKeyboardButton(text="📋 Логи ошибок", callback_data="admin_errors")],
         [InlineKeyboardButton(text="💻 Системная информация", callback_data="admin_system")],
         [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="back_to_main")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 
