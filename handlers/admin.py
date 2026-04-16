@@ -675,13 +675,19 @@ async def broadcast_send(message: types.Message, state: FSMContext):
     data = await state.get_data()
     target_user_id = data.get("target_user_id")
     
+    # Клавиатура с главным меню для всех получателей
+    user_keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+    ])
+    
     if target_user_id:
         # Рассылка одному пользователю
         try:
             await bot.copy_message(
                 chat_id=target_user_id,
                 from_chat_id=message.chat.id,
-                message_id=message.message_id
+                message_id=message.message_id,
+                reply_markup=user_keyboard
             )
             
             session = SessionLocal()
@@ -717,7 +723,8 @@ async def broadcast_send(message: types.Message, state: FSMContext):
                 await bot.copy_message(
                     chat_id=user.telegram_id,
                     from_chat_id=message.chat.id,
-                    message_id=message.message_id
+                    message_id=message.message_id,
+                    reply_markup=user_keyboard
                 )
                 success += 1
             except Exception:

@@ -6,8 +6,8 @@ from config import ADMIN_IDS
 def get_main_keyboard(user_id: int = None):
     """Главное меню бота (4 кнопки)"""
     buttons = [
-        [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
-        [InlineKeyboardButton(text="📁 Мои файлы и задачи", callback_data="my_files_and_tasks")],
+        [InlineKeyboardButton(text="📚 Предметы", callback_data="my_subjects")],
+        [InlineKeyboardButton(text="📁 Файлы и задачи", callback_data="my_files_and_tasks")],
         [InlineKeyboardButton(text="👥 Бригады", callback_data="teams_menu")],
         [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings_menu")],
     ]

@@ -353,6 +353,7 @@ async def cancel_reply(callback: types.CallbackQuery, state: FSMContext):
 @router.message(StateFilter("waiting_for_reply_text"))
 async def send_reply_to_user(message: types.Message, state: FSMContext):
     """Отправка ответа пользователю (через inline-кнопку)"""
+    from bot import bot
     
     data = await state.get_data()
     user_id = data.get("reply_user_id")
@@ -365,18 +366,16 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
     
     reply_text = message.text
     
-    # Клавиатура для пользователя
+    # Клавиатура с главным меню для пользователя
     user_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📨 Написать снова", callback_data="support_send_message")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
     
     try:
-        # Отправляем ответ пользователю
+        # Отправляем ответ пользователю с кнопкой "Главное меню"
         await bot.send_message(
             user_id,
-            f"📨 <b>Ответ поддержки:</b>\n\n{reply_text}\n\n"
-            f"💡 Если остались вопросы, напишите снова.",
+            f"📨 <b>Ответ поддержки:</b>\n\n{reply_text}",
             parse_mode="HTML",
             reply_markup=user_keyboard
         )
