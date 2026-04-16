@@ -149,7 +149,6 @@ async def support_faq(callback: types.CallbackQuery):
 @router.message(StateFilter(SupportStates.waiting_for_message))
 async def support_receive_message(message: types.Message, state: FSMContext):
     """Получить сообщение от пользователя и переслать в группу поддержки"""
-
     
     user = message.from_user
     username = f"@{user.username}" if user.username else f"ID: {user.id}"
@@ -169,7 +168,7 @@ async def support_receive_message(message: types.Message, state: FSMContext):
     reply_keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
             text="📨 Ответить пользователю", 
-            callback_data=f"support_reply_{user.id}"
+            callback_data=f"support_reply_{user.id}_{message.message_id}"
         )]
     ])
     
@@ -212,17 +211,15 @@ async def support_receive_message(message: types.Message, state: FSMContext):
                 disable_web_page_preview=True
             )
         
-        # Клавиатура для пользователя (после отправки сообщения)
+        # Клавиатура для пользователя
         user_keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📨 Написать снова", callback_data="support_send_message")],
             [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
         ])
         
-        # Отправляем подтверждение пользователю (новым сообщением)
         await message.answer(
             "✅ <b>Сообщение отправлено!</b>\n\n"
-            "Администратор получил ваше сообщение и свяжется с вами в ближайшее время.\n\n"
-            "Вы можете продолжить пользоваться ботом.",
+            "Администратор получил ваше сообщение и свяжется с вами в ближайшее время.",
             parse_mode="HTML",
             reply_markup=user_keyboard
         )
@@ -230,7 +227,7 @@ async def support_receive_message(message: types.Message, state: FSMContext):
         print(f"Ошибка при отправке в группу поддержки: {e}")
         await message.answer(
             "❌ <b>Ошибка при отправке</b>\n\n"
-            "Не удалось отправить сообщение. Пожалуйста, попробуйте позже.\n\n"
+            "Не удалось отправить сообщение. Попробуйте позже.\n\n"
             "Или свяжитесь напрямую: @codernonetype",
             parse_mode="HTML",
             reply_markup=get_main_keyboard(message.from_user.id)
@@ -242,15 +239,15 @@ async def support_receive_message(message: types.Message, state: FSMContext):
 @router.callback_query(lambda c: c.data and c.data.startswith("support_reply_"))
 async def support_reply_button(callback: types.CallbackQuery, state: FSMContext):
     """Обработчик кнопки 'Ответить пользователю' из группы поддержки"""
-    from config import SUPPORT_GROUP_ID
-    from models import SessionLocal, User
     
     # Проверяем, что callback из группы поддержки
     if callback.message.chat.id != SUPPORT_GROUP_ID:
         await callback.answer("❌ Эта кнопка работает только в группе поддержки", show_alert=True)
         return
     
-    user_id = int(callback.data.split("_")[2])
+    parts = callback.data.split("_")
+    user_id = int(parts[2])
+    original_message_id = int(parts[3]) if len(parts) > 3 else None
     
     # Получаем информацию о пользователе
     session = SessionLocal()
@@ -258,23 +255,81 @@ async def support_reply_button(callback: types.CallbackQuery, state: FSMContext)
     username = f"@{user.username}" if user and user.username else f"ID: {user_id}"
     session.close()
     
-    # Сохраняем ID пользователя в состояние
+    # Сохраняем данные в состояние
     await state.update_data(reply_user_id=user_id)
+    await state.update_data(original_message_id=original_message_id)
     await state.set_state("waiting_for_reply_text")
+    
+    # Получаем текст исходного сообщения (если есть)
+    original_text = ""
+    if original_message_id:
+        try:
+            original_msg = await callback.bot.get_messages(
+                chat_id=SUPPORT_GROUP_ID,
+                message_ids=original_message_id
+            )
+            if original_msg and original_msg[0].text:
+                original_text = original_msg[0].text
+                # Извлекаем только текст сообщения пользователя
+                if "📝 <b>Сообщение:</b>" in original_text:
+                    original_text = original_text.split("📝 <b>Сообщение:</b>")[1].strip()
+                    if "💡" in original_text:
+                        original_text = original_text.split("💡")[0].strip()
+        except:
+            pass
+    
+    # Ссылка на пользователя
+    user_link = f"tg://user?id={user_id}"
     
     # Клавиатура с кнопкой отмены
     cancel_keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отмена", callback_data="cancel_reply")]
     ])
     
-    # Ссылка на пользователя (можно нажать и открыть чат)
-    user_link = f"tg://user?id={user_id}"
-    
-    await callback.message.reply(
+    # Формируем сообщение с цитатой
+    reply_prompt = (
         f"✏️ <b>Ответ пользователю</b>\n\n"
         f"👤 Пользователь: <a href='{user_link}'>{username}</a>\n"
         f"🆔 ID: <code>{user_id}</code>\n\n"
-        f"Введите текст ответа. Сообщение будет отправлено пользователю.",
+    )
+    
+    if original_text:
+        reply_prompt += (
+            f"📝 <b>Сообщение пользователя:</b>\n"
+            f"<blockquote>{original_text[:300]}</blockquote>\n\n"
+        )
+    
+    reply_prompt += (
+        f"✏️ <b>Введите текст ответа:</b>\n"
+        f"Сообщение будет отправлено пользователю."
+    )
+    
+    # Меняем кнопку на "✅ Отвечено" в исходном сообщении
+    if original_message_id:
+        try:
+            # Получаем исходное сообщение
+            original_msg = await callback.bot.get_messages(
+                chat_id=SUPPORT_GROUP_ID,
+                message_ids=original_message_id
+            )
+            if original_msg and original_msg[0].reply_markup:
+                # Создаём новую клавиатуру с пометкой "✅ Отвечено"
+                new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(
+                        text="✅ Отвечено", 
+                        callback_data="already_replied"
+                    )]
+                ])
+                await callback.bot.edit_message_reply_markup(
+                    chat_id=SUPPORT_GROUP_ID,
+                    message_id=original_message_id,
+                    reply_markup=new_keyboard
+                )
+        except:
+            pass
+    
+    await callback.message.reply(
+        reply_prompt,
         parse_mode="HTML",
         reply_markup=cancel_keyboard,
         disable_web_page_preview=True
@@ -301,6 +356,7 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
     
     data = await state.get_data()
     user_id = data.get("reply_user_id")
+    original_message_id = data.get("original_message_id")
     
     if not user_id:
         await message.answer("❌ Ошибка: пользователь не найден")
@@ -316,6 +372,7 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
     ])
     
     try:
+        # Отправляем ответ пользователю
         await bot.send_message(
             user_id,
             f"📨 <b>Ответ поддержки:</b>\n\n{reply_text}\n\n"
@@ -324,10 +381,18 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
             reply_markup=user_keyboard
         )
         
-        # Подтверждение админу
+        # Отмечаем в группе, что ответ отправлен
+        if original_message_id:
+            try:
+                await message.reply(
+                    f"✅ <b>Ответ отправлен пользователю {user_id}</b>\n\n"
+                    f"📝 Текст ответа:\n{reply_text}"
+                )
+            except:
+                pass
+        
         await message.answer(
-            f"✅ <b>Ответ отправлен пользователю {user_id}</b>\n\n"
-            f"📝 Текст ответа:\n{reply_text}"
+            f"✅ <b>Ответ отправлен пользователю {user_id}</b>"
         )
     except Exception as e:
         await message.answer(f"❌ Ошибка при отправке: {e}")

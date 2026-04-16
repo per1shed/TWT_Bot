@@ -295,7 +295,7 @@ async def admin_stats(callback: types.CallbackQuery):
 
 @router.callback_query(lambda c: c.data == "admin_errors")
 async def admin_errors(callback: types.CallbackQuery):
-    """Показать последние ошибки из логов"""
+    """Показать последние ошибки в понятном формате с кнопкой очистки"""
     if not is_admin(callback.from_user.id):
         await callback.answer("⛔ Нет доступа!", show_alert=True)
         return
@@ -315,26 +315,93 @@ async def admin_errors(callback: types.CallbackQuery):
     try:
         with open(log_file, 'r', encoding='utf-8') as f:
             lines = f.readlines()
+            # Берём последние 30 строк с ошибками
             error_lines = [line for line in lines if 'ERROR' in line or 'Exception' in line]
             last_errors = error_lines[-20:] if error_lines else ["Нет ошибок"]
         
-        text = "📋 ПОСЛЕДНИЕ ОШИБКИ:\n\n" + "\n".join(last_errors[-20:])
+        # Преобразуем технические ошибки в понятные
+        friendly_errors = []
+        for error in last_errors:
+            friendly = get_user_friendly_error_from_text(error)
+            friendly_errors.append(friendly)
         
-        await callback.message.edit_text(
-            text[:4000],
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔄 Обновить", callback_data="admin_errors")],
-                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
-            ])
-        )
+        text = "📋 ПОСЛЕДНИЕ ОШИБКИ:\n\n" + "\n".join(friendly_errors)
+        
+        # Клавиатура с кнопкой очистки
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Обновить", callback_data="admin_errors")],
+            [InlineKeyboardButton(text="🗑 Очистить логи", callback_data="admin_clear_logs")],
+            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+        ])
+        
+        # Проверяем, изменилось ли сообщение
+        if callback.message.text != text:
+            await callback.message.edit_text(
+                text[:4000],
+                reply_markup=keyboard
+            )
+        else:
+            await callback.answer("✅ Логи не изменились")
     except Exception as e:
-        await callback.message.edit_text(
-            f"❌ Ошибка при чтении логов: {e}",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
-            ])
-        )
+        if "message is not modified" not in str(e):
+            await callback.message.edit_text(
+                f"❌ Ошибка при чтении логов: {e}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+                ])
+            )
     await callback.answer()
+
+
+def get_user_friendly_error_from_text(error_line: str) -> str:
+    """Преобразует строку лога в понятное сообщение"""
+    error_lower = error_line.lower()
+    
+    # Сетевые ошибки
+    if "timeout" in error_lower or "timed out" in error_lower:
+        return "⏰ Ошибка: превышено время ожидания. Проверьте интернет."
+    
+    if "connection" in error_lower or "connect" in error_lower:
+        return "🌐 Ошибка: проблема с интернет-соединением."
+    
+    if "ssl" in error_lower:
+        return "🔒 Ошибка: проблема с безопасным соединением. Попробуйте VPN."
+    
+    # Ошибки базы данных
+    if "database" in error_lower or "sqlite" in error_lower:
+        return "💾 Ошибка базы данных. Требуется вмешательство администратора."
+    
+    if "integrity" in error_lower:
+        return "📚 Ошибка: такие данные уже существуют."
+    
+    if "not null constraint" in error_lower:
+        return "📝 Ошибка: не заполнено обязательное поле."
+    
+    # Ошибки пользователя
+    if "not found" in error_lower:
+        return "🔍 Ошибка: данные не найдены."
+    
+    if "permission" in error_lower or "access" in error_lower:
+        return "🚫 Ошибка: недостаточно прав."
+    
+    # Ошибки Telegram
+    if "bot was blocked" in error_lower:
+        return "🚫 Ошибка: пользователь заблокировал бота."
+    
+    if "chat not found" in error_lower:
+        return "💬 Ошибка: чат не найден. Пользователь мог удалить бота."
+    
+    if "message to delete not found" in error_lower:
+        return "🗑 Ошибка: сообщение уже удалено."
+    
+    if "query is too old" in error_lower:
+        return "⏳ Ошибка: кнопка устарела. Обновите действие."
+    
+    # Если ошибка не распознана, показываем оригинал, но обрезаем
+    if len(error_line) > 150:
+        return error_line[:150] + "..."
+    
+    return error_line.strip()
 
 
 @router.callback_query(lambda c: c.data == "admin_system")
@@ -701,3 +768,38 @@ async def cancel_command(message: types.Message, state: FSMContext):
         )
     else:
         await message.answer("Нет активной операции для отмены.")
+
+
+@router.callback_query(lambda c: c.data == "admin_clear_logs")
+async def admin_clear_logs(callback: types.CallbackQuery):
+    """Очистить файл логов (только для админов)"""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Нет доступа!", show_alert=True)
+        return
+    
+    log_file = "bot.log"
+    
+    if not os.path.exists(log_file):
+        await callback.answer("❌ Файл логов не найден", show_alert=True)
+        return
+    
+    try:
+        # Очищаем файл
+        with open(log_file, 'w', encoding='utf-8') as f:
+            f.write("")  # Пустой файл
+        
+        # Добавляем запись о очистке
+        with open(log_file, 'w', encoding='utf-8') as f:
+            f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - admin - INFO - Логи очищены администратором\n")
+        
+        # Показываем сообщение об очистке
+        await callback.message.edit_text(
+            "📋 Логи ошибок\n\n✅ Логи успешно очищены!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔄 Обновить", callback_data="admin_errors")],
+                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+            ])
+        )
+        await callback.answer()
+    except Exception as e:
+        await callback.answer(f"❌ Ошибка при очистке: {e}", show_alert=True)
