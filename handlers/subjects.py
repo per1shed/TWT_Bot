@@ -96,7 +96,7 @@ async def show_subject_tasks(callback: types.CallbackQuery):
     
     # Клавиатура с действиями
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_task_to_subject_{subject_id}")],
+        [InlineKeyboardButton(text="➕ Добавить работу", callback_data=f"add_task_to_subject_{subject_id}")],
         [InlineKeyboardButton(text="✏️ Изменить статус", callback_data=f"edit_task_{subject_id}")],
         [InlineKeyboardButton(text="📁 Файлы", callback_data=f"subject_files_{subject_id}_0")],
         [InlineKeyboardButton(text="❌ Удалить предмет", callback_data=f"delete_subject_{subject_id}")],

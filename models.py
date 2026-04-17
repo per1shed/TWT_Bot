@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, DateTime, Table, Boolean
+from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, DateTime, Table, Boolean, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 from datetime import datetime
@@ -109,10 +109,19 @@ class File(Base):
 
 # Создаём базу данных
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+
+# Включаем WAL-режим для лучшей производительности
+with engine.connect() as conn:
+    conn.execute(text("PRAGMA journal_mode=WAL;"))
+    conn.execute(text("PRAGMA cache_size=-20000;"))  # 20MB кэш
+    conn.execute(text("PRAGMA synchronous=NORMAL;"))
+    conn.execute(text("PRAGMA temp_store=MEMORY;"))
+    conn.commit()
+
 Base.metadata.create_all(engine)
 SessionLocal = sessionmaker(bind=engine)
 
-print("✅ База данных готова")
+print("✅ База данных готова (WAL режим включён)")
 
 
 @contextmanager

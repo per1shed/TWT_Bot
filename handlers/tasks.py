@@ -412,11 +412,11 @@ async def my_files_and_tasks(callback: types.CallbackQuery):
     teams = user.teams
     
     # Формируем текст
-    text = "📁 МОИ ФАЙЛЫ И ЗАДАЧИ\n\n"
+    text = "📁 МОИ ФАЙЛЫ И РАБОТЫ\n\n"
     
     # ===== ЗАДАЧИ ПО ПРЕДМЕТАМ =====
     if subjects:
-        text += "📝 ЗАДАЧИ:\n"
+        text += "📝 РАБОТЫ ПО ПРЕДМЕТАМ:\n"
         for subject in subjects:
             # Получаем задачи предмета
             subject_tasks = session.query(Task).filter_by(subject_id=subject.id, user_id=user.id).all()
@@ -470,7 +470,7 @@ async def my_files_and_tasks(callback: types.CallbackQuery):
     # Клавиатура (без кнопки "◀️ Назад", так как она дублирует "🏠 Главное меню")
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📎 Загрузить файл", callback_data="upload_file_menu")],
-        [InlineKeyboardButton(text="➕ Новая задача", callback_data="add_task_quick")],
+        [InlineKeyboardButton(text="➕ Новая работа", callback_data="add_task_quick")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
     
@@ -576,7 +576,7 @@ async def add_task_quick(callback: types.CallbackQuery, state: FSMContext):
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="my_files_and_tasks")])
     
     await callback.message.edit_text(
-        "➕ НОВАЯ ЗАДАЧА\n\n"
+        "➕ НОВАЯ РАБОТА\n\n"
         "Выберите предмет:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
     )
