@@ -70,8 +70,6 @@ htmlcov/
 coverage.xml
 *.cover
 
-# Jupyter Notebook
-.ipynb_checkpoints
 
 # Файлы пакетов
 *.egg
