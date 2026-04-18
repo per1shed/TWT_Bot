@@ -80,7 +80,7 @@ class TeamTask(Base):
     task_type = Column(String, default="classwork")
     status = Column(String, default="not_done")
     team_id = Column(Integer, ForeignKey('teams.id'), nullable=False)
-    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
+    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)  # ← nullable=True
     created_at = Column(DateTime, default=datetime.utcnow)
     created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
     
