@@ -527,25 +527,36 @@ async def broadcast_select_user_start(callback: types.CallbackQuery):
 @router.callback_query(lambda c: c.data.startswith("admin_select_user_page_"))
 async def broadcast_users_page(callback: types.CallbackQuery):
     """Пагинация списка пользователей для выбора"""
+    print(f"DEBUG: callback.data = '{callback.data}'")
+    print(f"DEBUG: split result = {callback.data.split('_')}")
+    
     if not is_admin(callback.from_user.id):
         await callback.answer("⛔ Нет доступа!", show_alert=True)
         return
     
-    page = int(callback.data.split("_")[3])
+    parts = callback.data.split("_")
+    print(f"DEBUG: parts = {parts}")
+    print(f"DEBUG: last part = '{parts[-1]}'")
+    
+    try:
+        page = int(parts[-1])
+        print(f"DEBUG: page = {page}")
+    except (IndexError, ValueError) as e:
+        print(f"DEBUG: Ошибка - {e}")
+        await callback.answer("Ошибка: неверный формат страницы", show_alert=True)
+        return
+    
     session = SessionLocal()
     total_users = session.query(User).count()
     per_page = 5
     total_pages = (total_users + per_page - 1) // per_page if total_users > 0 else 1
     session.close()
     
-    # Обновляем сообщение (редактируем, а не отправляем новое)
     await callback.message.edit_text(
         "👤 Выберите пользователя для рассылки:",
         reply_markup=get_select_user_keyboard(page, total_pages)
     )
     await callback.answer()
-
-
 @router.callback_query(lambda c: c.data.startswith("admin_broadcast_select_user_"))
 async def broadcast_user_selected(callback: types.CallbackQuery, state: FSMContext):
     """Пользователь выбран из списка"""

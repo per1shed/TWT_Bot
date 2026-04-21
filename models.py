@@ -65,7 +65,7 @@ class Task(Base):
     task_type = Column(String, default="classwork")
     status = Column(String, default="not_done")
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
-    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=False)
+    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     
     user = relationship("User", back_populates="tasks")
