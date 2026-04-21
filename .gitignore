@@ -76,3 +76,5 @@ coverage.xml
 *.egg-info/
 dist/
 build/
+webapp/frontend/node_modules/
+webapp/frontend/build/
