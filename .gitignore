@@ -1,80 +1,143 @@
-# Виртуальное окружение
-.venv/
-venv/
-ENV/
-env/
-
-# Файлы Python
+# ===================
+# Python
+# ===================
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
+.env
+.venv
+venv/
+ENV/
+env/
+*.log
+*.pid
+*.seed
+*.pid.lock
 
-# Файлы базы данных
+# ===================
+# База данных
+# ===================
 *.db
+*.db-shm
+*.db-wal
+*.db.backup_*
 *.sqlite
 *.sqlite3
-TWT_Bot.db
-TWT_Bot.db-shm
-TWT_Bot.db-wal
 
-# Логи
-*.log
-bot.log
-*.log.*
-
-# Конфигурация с секретными данными
+# ===================
+# Конфиги с секретами
+# ===================
 .env
 .env.local
 .env.production
+config.py
+!config.example.py
 
-# Файлы IDE
+# ===================
+# Node.js / Frontend
+# ===================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# React / Vite
+/build
+/dist
+/.vite
+/build
+
+# ===================
+# IDE и редакторы
+# ===================
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 .DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
 
-# Файлы проекта
-*.pyc
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Временные файлы
+# ===================
+# Логи и временные файлы
+# ===================
+*.log
 *.tmp
 *.temp
+.cache/
+.parcel-cache/
+.env.local
+.env.*.local
+
+# ===================
+# Файлы бэкапов
+# ===================
+*.backup
+*.backup.*
 *.bak
+*.old
+*.orig
 
-# Файлы с токенами и ключами
-config_local.py
-secrets.py
-keys.py
-
-# Распакованные архивы
-*.zip
-*.tar.gz
-*.rar
-
-# Докер
-*.pid
-docker-compose.override.yml
-
-# Файлы отчета о покрытии кода
-htmlcov/
-.tox/
-.coverage
-.coverage.*
-coverage.xml
-*.cover
-
-
-# Файлы пакетов
-*.egg
-*.egg-info/
-dist/
-build/
+# ===================
+# WebApp специфичные
+# ===================
 webapp/frontend/node_modules/
 webapp/frontend/build/
+webapp/frontend/.env
+webapp/frontend/.env.local
+webapp/backend/__pycache__/
+webapp/backend/*.pyc
+
+# ===================
+# Тесты и покрытие
+# ===================
+.coverage
+.coverage.*
+.nyc_output/
+coverage/
+*.cover
+.history/
+.pytest_cache/
+.tox/
+
+# ===================
+# Токены и ключи
+# ===================
+*.key
+*.pem
+*.crt
+*.p12
+secrets/
+tokens/
+*.token
+
+# ===================
+# Системные файлы
+# ===================
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ===================
+# Файлы вашего бота
+# ===================
+bot.log
+*.session
+*.session-journal
+
+# ===================
+# Временные файлы SQLite
+# ===================
+*.db-shm
+*.db-wal

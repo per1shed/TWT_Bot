@@ -1,239 +1,168 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List, Optional
-from datetime import datetime
-import sys
-from pathlib import Path
+import sqlite3
+import os
 
-# Добавляем корневую папку проекта в путь
-root_path = Path(__file__).parent.parent.parent
-sys.path.append(str(root_path))
+app = FastAPI(title="TWT Bot API")
 
-from models import SessionLocal, User, Subject, Task, Team, TeamTask
-from sqlalchemy.orm import Session
-
-app = FastAPI(title="TWT Bot API", version="1.0.0")
-
-# CORS для разработки
+# CORS настройки
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# ==================== DEPENDENCIES ====================
+DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "TWT_Bot.db")
 
 def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
-
-def get_current_user(telegram_id: int, db: Session = Depends(get_db)):
-    user = db.query(User).filter_by(telegram_id=telegram_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    return user
-
-
-# ==================== MODELS FOR API ====================
-
-class SubjectCreate(BaseModel):
-    name: str
-
-
-class SubjectResponse(BaseModel):
-    id: int
-    name: str
-    user_id: int
-    tasks_count: int = 0
-    files_count: int = 0
-
-
-class TaskCreate(BaseModel):
-    name: str
-    category: str
-    task_type: str
-
-
-class TaskResponse(BaseModel):
-    id: int
-    name: str
-    category: str
-    task_type: str
-    status: str
-    subject_id: int
-    created_at: datetime
-
-
-class TaskUpdate(BaseModel):
-    status: str
-
-
-class TeamResponse(BaseModel):
-    id: int
-    name: str
-    invite_code: str
-    members_count: int
-    tasks_count: int
-
-
-# ==================== API ENDPOINTS ====================
+@app.get("/")
+async def root():
+    return {"message": "TWT Bot API", "version": "1.0.0"}
 
 @app.get("/api/health")
-async def health_check():
-    return {"status": "ok", "timestamp": datetime.now().isoformat()}
+async def health():
+    return {"status": "ok"}
 
+@app.get("/api/users")
+async def get_users():
+    """Получить всех пользователей"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, telegram_id, username, is_blocked FROM users")
+    users = cursor.fetchall()
+    conn.close()
+    
+    return [
+        {
+            "id": u["id"],
+            "telegram_id": u["telegram_id"],
+            "username": u["username"],
+            "is_blocked": bool(u["is_blocked"]) if u["is_blocked"] else False
+        }
+        for u in users
+    ]
 
-@app.get("/api/user/me")
-async def get_me(telegram_id: int, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
+@app.get("/api/users/{telegram_id}")
+async def get_user(telegram_id: int):
+    """Получить пользователя по Telegram ID"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, telegram_id, username, is_blocked FROM users WHERE telegram_id = ?", (telegram_id,))
+    user = cursor.fetchone()
+    conn.close()
+    
+    if not user:
+        return {"error": "User not found"}
+    
     return {
-        "id": user.id,
-        "telegram_id": user.telegram_id,
-        "username": user.username,
-        "is_blocked": user.is_blocked
+        "id": user["id"],
+        "telegram_id": user["telegram_id"],
+        "username": user["username"],
+        "is_blocked": bool(user["is_blocked"]) if user["is_blocked"] else False
     }
 
-
-@app.get("/api/subjects", response_model=List[SubjectResponse])
-async def get_subjects(telegram_id: int, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    subjects = db.query(Subject).filter_by(user_id=user.id).all()
+@app.get("/api/users/{telegram_id}/subjects")
+async def get_user_subjects(telegram_id: int):
+    """Получить предметы пользователя"""
+    conn = get_db()
+    cursor = conn.cursor()
     
-    result = []
-    for subject in subjects:
-        tasks_count = db.query(Task).filter_by(subject_id=subject.id).count()
-        # files_count пока заглушка
-        files_count = 0
-        result.append(SubjectResponse(
-            id=subject.id,
-            name=subject.name,
-            user_id=subject.user_id,
-            tasks_count=tasks_count,
-            files_count=files_count
-        ))
-    return result
-
-
-@app.post("/api/subjects")
-async def create_subject(telegram_id: int, data: SubjectCreate, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    subject = Subject(name=data.name, user_id=user.id)
-    db.add(subject)
-    db.commit()
-    db.refresh(subject)
-    return {"id": subject.id, "name": subject.name}
-
-
-@app.delete("/api/subjects/{subject_id}")
-async def delete_subject(subject_id: int, telegram_id: int, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    subject = db.query(Subject).filter_by(id=subject_id, user_id=user.id).first()
-    if not subject:
-        raise HTTPException(status_code=404, detail="Subject not found")
-    db.delete(subject)
-    db.commit()
-    return {"success": True}
-
-
-@app.get("/api/tasks", response_model=List[TaskResponse])
-async def get_tasks(telegram_id: int, subject_id: Optional[int] = None, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    query = db.query(Task).filter_by(user_id=user.id)
-    if subject_id:
-        query = query.filter_by(subject_id=subject_id)
-    tasks = query.all()
+    # Найдем user_id
+    cursor.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
+    user = cursor.fetchone()
     
-    result = []
-    for task in tasks:
-        result.append(TaskResponse(
-            id=task.id,
-            name=task.name,
-            category=task.category,
-            task_type=task.task_type,
-            status=task.status,
-            subject_id=task.subject_id,
-            created_at=task.created_at
-        ))
-    return result
-
-
-@app.post("/api/tasks")
-async def create_task(telegram_id: int, subject_id: int, data: TaskCreate, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    subject = db.query(Subject).filter_by(id=subject_id, user_id=user.id).first()
-    if not subject:
-        raise HTTPException(status_code=404, detail="Subject not found")
+    if not user:
+        conn.close()
+        return {"error": "User not found", "subjects": []}
     
-    task = Task(
-        name=data.name,
-        category=data.category,
-        task_type=data.task_type,
-        user_id=user.id,
-        subject_id=subject_id,
-        status="not_done"
-    )
-    db.add(task)
-    db.commit()
-    db.refresh(task)
+    # Получаем предметы
+    cursor.execute("SELECT id, name FROM subjects WHERE user_id = ?", (user["id"],))
+    subjects = cursor.fetchall()
+    conn.close()
     
-    return TaskResponse(
-        id=task.id,
-        name=task.name,
-        category=task.category,
-        task_type=task.task_type,
-        status=task.status,
-        subject_id=task.subject_id,
-        created_at=task.created_at
-    )
+    return {
+        "subjects": [
+            {"id": s["id"], "name": s["name"]}
+            for s in subjects
+        ]
+    }
 
+@app.get("/api/users/{telegram_id}/tasks")
+async def get_user_tasks(telegram_id: int, task_type: str = None, status: str = None):
+    """Получить задачи пользователя с фильтрацией"""
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    # Найдем user_id
+    cursor.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
+    user = cursor.fetchone()
+    
+    if not user:
+        conn.close()
+        return {"error": "User not found", "tasks": []}
+    
+    # Базовый запрос
+    query = """
+        SELECT t.id, t.name, t.category, t.task_type, t.status, t.created_at, s.name as subject_name
+        FROM tasks t
+        JOIN subjects s ON t.subject_id = s.id
+        WHERE s.user_id = ?
+    """
+    params = [user["id"]]
+    
+    if task_type:
+        query += " AND t.task_type = ?"
+        params.append(task_type)
+    
+    if status:
+        query += " AND t.status = ?"
+        params.append(status)
+    
+    cursor.execute(query, params)
+    tasks = cursor.fetchall()
+    conn.close()
+    
+    return {
+        "tasks": [
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "category": t["category"],
+                "task_type": t["task_type"],
+                "status": t["status"],
+                "created_at": t["created_at"],
+                "subject_name": t["subject_name"]
+            }
+            for t in tasks
+        ]
+    }
 
-@app.patch("/api/tasks/{task_id}")
-async def update_task_status(task_id: int, telegram_id: int, data: TaskUpdate, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    task = db.query(Task).filter_by(id=task_id, user_id=user.id).first()
+@app.post("/api/tasks/{task_id}/status")
+async def update_task_status(task_id: int, status: str):
+    """Обновить статус задачи"""
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    # Проверяем существование задачи
+    cursor.execute("SELECT id FROM tasks WHERE id = ?", (task_id,))
+    task = cursor.fetchone()
+    
     if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    task.status = data.status
-    db.commit()
-    return {"success": True, "status": task.status}
-
-
-@app.delete("/api/tasks/{task_id}")
-async def delete_task(task_id: int, telegram_id: int, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    task = db.query(Task).filter_by(id=task_id, user_id=user.id).first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    db.delete(task)
-    db.commit()
-    return {"success": True}
-
-
-@app.get("/api/teams", response_model=List[TeamResponse])
-async def get_teams(telegram_id: int, db: Session = Depends(get_db)):
-    user = get_current_user(telegram_id, db)
-    teams = user.teams
+        conn.close()
+        return {"error": "Task not found"}
     
-    result = []
-    for team in teams:
-        members_count = len(team.members)
-        tasks_count = db.query(TeamTask).filter_by(team_id=team.id).count()
-        result.append(TeamResponse(
-            id=team.id,
-            name=team.name,
-            invite_code=team.invite_code,
-            members_count=members_count,
-            tasks_count=tasks_count
-        ))
-    return result
-
+    # Обновляем статус
+    cursor.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, task_id))
+    conn.commit()
+    conn.close()
+    
+    return {"id": task_id, "status": status, "message": "Status updated"}
 
 if __name__ == "__main__":
     import uvicorn
