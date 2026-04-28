@@ -141,3 +141,65 @@ bot.log
 # ===================
 *.db-shm
 *.db-wal
+
+# ===================
+# Дополнительные защиты
+# ===================
+# Файлы с секретами и ключами
+*.key
+*.pem
+*.crt
+*.p12
+*.pem
+secrets/
+tokens/
+*.token
+*.secret
+
+# Конфигурационные файлы с данными
+config.local.py
+config.dev.py
+config.prod.py
+*.env
+!.env.example
+
+# Файлы с паролями и токенами в любом месте
+**/secrets/**
+**/credentials/**
+**/passwords/**
+**/tokens/**
+
+# Резервные копии базы данных
+*.db.backup*
+*.db.old
+*.db.bak
+
+# Логи бэкенда
+*.log
+logs/
+*.log.*
+
+# Временные файлы Python
+*.pyc
+*.pyo
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+
+# Файлы отладки
+*.pid
+*.seed
+*.pid.lock
+
+# Файлы статистики
+*.stat
+*.stats
+
+# Файлы с реальными данными пользователей (если есть)
+user_data/
+*.userdata
+
+# Файлы дампов
+*.dump
+*.sql
+*.sql.gz

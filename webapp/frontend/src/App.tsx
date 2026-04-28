@@ -1,102 +1,101 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import './App.css';
+import MainMenu from './pages/MainMenu';
+import SubjectsPage from './pages/SubjectsPage';
+import FilesPage from './pages/FilesPage';
+import WorksPage from './pages/WorksPage';
+import TeamsPage from './pages/TeamsPage';
+import TeamDetailPage from './pages/TeamDetailPage';
+import SettingsPage from './pages/SettingsPage';
 
-const API_URL = 'http://localhost:8001/api';
+type Page = 'main' | 'subjects' | 'subject-detail' | 'files' | 'teams' | 'team-detail' | 'settings';
 
-interface User {
-  id: number;
-  telegram_id: number;
-  username: string;
-}
-
-interface Subject {
-  id: number;
-  name: string;
-}
-
-interface Task {
-  id: number;
-  name: string;
-  status: string;
-  subject_name: string;
+interface AppState {
+  page: Page;
+  subjectId?: number;
+  subjectName?: string;
+  teamId?: number;
+  teamName?: string;
+  workId?: number;
 }
 
 function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [state, setState] = useState<AppState>({ page: 'main' });
 
-  useEffect(() => {
-    const TELEGRAM_ID = 5007535736;
-    
-    Promise.all([
-      fetch(`${API_URL}/users/${TELEGRAM_ID}`),
-      fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
-      fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`)
-    ])
-      .then(async ([userRes, subjectsRes, tasksRes]) => {
-        const userData = await userRes.json();
-        const subjectsData = await subjectsRes.json();
-        const tasksData = await tasksRes.json();
-        
-        if (userData.error) throw new Error(userData.error);
-        setUser(userData);
-        setSubjects(subjectsData.subjects || []);
-        setTasks(tasksData.tasks || []);
-      })
-      .catch(err => {
-        console.error('Error:', err);
-        setError('Ошибка загрузки данных');
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  const navigate = (page: string, id?: number, name?: string) => {
+    if (page === 'main') {
+      setState({ page: 'main' });
+    } else if (page === 'subjects') {
+      setState({ page: 'subjects' });
+    } else if (page === 'subject-detail' && id && name) {
+      setState({ page: 'subject-detail', subjectId: id, subjectName: name });
+    } else if (page === 'files') {
+      setState({ page: 'files' });
+    } else if (page === 'teams') {
+      setState({ page: 'teams' });
+    } else if (page === 'team-detail' && id && name) {
+      setState({ page: 'team-detail', teamId: id, teamName: name });
+    } else if (page === 'settings') {
+      setState({ page: 'settings' });
+    }
+  };
 
-  if (loading) return <div className="loading">📚 Загрузка...</div>;
-  if (error) return <div className="error">❌ {error}</div>;
+  const goBack = () => {
+    if (state.page === 'subjects') {
+      setState({ page: 'main' });
+    } else if (state.page === 'subject-detail') {
+      setState({ page: 'subjects' });
+    } else if (state.page === 'teams') {
+      setState({ page: 'main' });
+    } else if (state.page === 'team-detail') {
+      setState({ page: 'teams' });
+    } else if (state.page === 'files') {
+      setState({ page: 'main' });
+    } else if (state.page === 'settings') {
+      setState({ page: 'main' });
+    } else {
+      setState({ page: 'main' });
+    }
+  };
+
+  const renderPage = () => {
+    switch (state.page) {
+      case 'main':
+        return <MainMenu onNavigate={navigate} />;
+      case 'subjects':
+        return <SubjectsPage onNavigate={navigate} onBack={goBack} />;
+      case 'subject-detail':
+        return <WorksPage subjectId={state.subjectId || 0} subjectName={state.subjectName || ''} onBack={goBack} />;
+      case 'files':
+        return <FilesPage onBack={goBack} />;
+      case 'teams':
+        return <TeamsPage onNavigate={navigate} onBack={goBack} />;
+      case 'team-detail':
+        return <TeamDetailPage teamId={state.teamId || 0} teamName={state.teamName || ''} onBack={goBack} />;
+      case 'settings':
+        return <SettingsPage onBack={goBack} />;
+      default:
+        return <MainMenu onNavigate={navigate} />;
+    }
+  };
 
   return (
     <div className="App">
       <header className="App-header">
-        <h1>📚 TWT Учебный помощник</h1>
-        <p>Добро пожаловать, {user?.username || 'пользователь'}!</p>
+        <div className="header-content">
+          <div className="logo">
+            <span className="logo-icon">🤖</span>
+            <span className="logo-text">TWT Bot</span>
+          </div>
+          <div className="header-right">
+            <span className="version-badge">Web Version</span>
+            <button className="settings-btn" onClick={() => navigate('settings')}>
+              ⚙️
+            </button>
+          </div>
+        </div>
       </header>
-      <main>
-        <div className="card">
-          <h2>📖 Предметы ({subjects.length})</h2>
-          {subjects.length === 0 ? (
-            <p>Нет предметов. Добавьте первый предмет в Telegram боте!</p>
-          ) : (
-            <ul>
-              {subjects.map(subject => (
-                <li key={subject.id}>• {subject.name}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="card">
-          <h2>📋 Задачи ({tasks.length})</h2>
-          {tasks.length === 0 ? (
-            <p>Нет задач. Добавьте первую задачу!</p>
-          ) : (
-            <div className="task-list">
-              {tasks.map(task => (
-                <div key={task.id} className="task-item">
-                  <div className="task-info">
-                    <h3>{task.name}</h3>
-                    <p>{task.subject_name}</p>
-                  </div>
-                  <span className={`status-badge status-${task.status === 'submitted' ? 'done' : 'not-done'}`}>
-                    {task.status === 'submitted' ? '✅ Выполнено' : '❌ Не выполнено'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </main>
+      {renderPage()}
     </div>
   );
 }
