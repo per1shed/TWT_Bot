@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface Work {
@@ -60,14 +60,13 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   const loadData = async () => {
     setLoading(true);
     try {
-      const [tasksRes, filesRes] = await Promise.all([
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
-        fetch(`${API_URL}/subjects/${subjectId}/files`)
+      const [tasksData, filesData] = await Promise.all([
+        fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
+        fetchJson<{ files?: SubjectFile[] }>(`${API_URL}/subjects/${subjectId}/files`)
       ]);
-      const tasksData = await tasksRes.json();
+
       const filteredWorks = (tasksData.tasks || []).filter((work: Work) => work.subject_name === subjectName);
       setWorks(filteredWorks);
-      const filesData = await filesRes.json();
       setFiles(filesData.files || []);
     } catch (error) {
       console.error(error);
@@ -79,8 +78,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
 
   const loadFilesOnly = async () => {
     try {
-      const response = await fetch(`${API_URL}/subjects/${subjectId}/files`);
-      const data = await response.json();
+      const data = await fetchJson<{ files?: SubjectFile[] }>(`${API_URL}/subjects/${subjectId}/files`);
       setFiles(data.files || []);
     } catch (error) {
       console.error(error);
@@ -99,36 +97,28 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
       status: 'not_done'
     };
     try {
-      const response = await fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`, {
+      await fetchJson(`${API_URL}/users/${TELEGRAM_ID}/tasks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(taskData),
       });
-      if (response.ok) {
-        setNewTaskName('');
-        setShowAddTaskForm(false);
-        await loadData();
-        showNotification('Работа добавлена', 'success');
-      } else {
-        showNotification('Ошибка при добавлении', 'error');
-      }
+
+      setNewTaskName('');
+      setShowAddTaskForm(false);
+      await loadData();
+      showNotification('Работа добавлена', 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     }
   };
 
   const handleStatusChange = async (workId: number, newStatus: string) => {
     try {
-      const response = await fetch(`${API_URL}/tasks/${workId}/status?status=${newStatus}`, { method: 'POST' });
-      if (response.ok) {
-        await loadData();
-        showNotification(`Статус изменён на ${getStatusInfo(newStatus).label}`, 'success');
-      } else {
-        const data = await response.json();
-        showNotification(data.detail || 'Ошибка', 'error');
-      }
+      await fetchJson(`${API_URL}/tasks/${workId}/status?status=${newStatus}`, { method: 'POST' });
+      await loadData();
+      showNotification(`Статус изменён на ${getStatusInfo(newStatus).label}`, 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     }
   };
 
@@ -140,15 +130,11 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
     formData.append('file', file);
     formData.append('telegram_id', String(TELEGRAM_ID));
     try {
-      const response = await fetch(`${API_URL}/subjects/${subjectId}/upload`, { method: 'POST', body: formData });
-      if (response.ok) {
-        await loadFilesOnly();
-        showNotification('Файл загружен', 'success');
-      } else {
-        showNotification('Ошибка загрузки', 'error');
-      }
+      await fetchJson(`${API_URL}/subjects/${subjectId}/upload`, { method: 'POST', body: formData });
+      await loadFilesOnly();
+      showNotification('Файл загружен', 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     } finally {
       setUploading(false);
       event.target.value = '';
@@ -156,21 +142,25 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   };
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
-    window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+    try {
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      if (!win) {
+        showNotification('Браузер заблокировал открытие файла', 'error');
+      }
+    } catch (error) {
+      console.error(`Download failed for ${fileName}:`, error);
+      showNotification('Ошибка скачивания файла', 'error');
+    }
   };
 
   const handleDeleteFile = async (fileId: number, fileName: string) => {
     if (window.confirm(`Удалить файл "${fileName}"?`)) {
       try {
-        const response = await fetch(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
-        if (response.ok) {
-          await loadFilesOnly();
-          showNotification('Файл удалён', 'success');
-        } else {
-          showNotification('Ошибка удаления', 'error');
-        }
+        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
+        await loadFilesOnly();
+        showNotification('Файл удалён', 'success');
       } catch (error) {
-        showNotification('Ошибка соединения', 'error');
+        showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
       }
     }
   };

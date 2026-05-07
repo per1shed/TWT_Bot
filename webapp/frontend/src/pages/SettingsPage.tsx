@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface SettingsPageProps {
@@ -20,17 +20,12 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
 
   const loadData = async () => {
     try {
-      const [userRes, subjectsRes, tasksRes, teamsRes] = await Promise.all([
-        fetch(`${API_URL}/users/${TELEGRAM_ID}`),
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/teams`)
+      const [userData, subjectsData, tasksData, teamsData] = await Promise.all([
+        fetchJson(`${API_URL}/users/${TELEGRAM_ID}`),
+        fetchJson<{ subjects?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
+        fetchJson<{ tasks?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
+        fetchJson<{ teams?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/teams`)
       ]);
-      
-      const userData = await userRes.json();
-      const subjectsData = await subjectsRes.json();
-      const tasksData = await tasksRes.json();
-      const teamsData = await teamsRes.json();
       
       setUser(userData);
       setStats({
@@ -40,7 +35,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
       });
     } catch (error) {
       console.error('Error loading settings:', error);
-      showNotification('Ошибка загрузки данных', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка загрузки данных', 'error');
     } finally {
       setLoading(false);
     }

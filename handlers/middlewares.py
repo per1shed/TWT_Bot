@@ -2,6 +2,7 @@ from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, Message, CallbackQuery
 from typing import Callable, Dict, Any, Awaitable
 from models import SessionLocal, User
+from sqlalchemy.exc import OperationalError
 
 
 class BlockCheckMiddleware(BaseMiddleware):
@@ -22,14 +23,18 @@ class BlockCheckMiddleware(BaseMiddleware):
         
         if user_id:
             session = SessionLocal()
-            user = session.query(User).filter_by(telegram_id=user_id).first()
-            if user and user.is_blocked:
-                if isinstance(event, Message):
-                    await event.answer("⛔ Вы заблокированы. Обратитесь к администратору.")
-                elif isinstance(event, CallbackQuery):
-                    await event.answer("⛔ Вы заблокированы", show_alert=True)
+            try:
+                user = session.query(User).filter_by(telegram_id=user_id).first()
+                if user and user.is_blocked:
+                    if isinstance(event, Message):
+                        await event.answer("⛔ Вы заблокированы. Обратитесь к администратору.")
+                    elif isinstance(event, CallbackQuery):
+                        await event.answer("⛔ Вы заблокированы", show_alert=True)
+                    return
+            except OperationalError:
+                # Для старых БД без колонки is_blocked — не блокируем обработку.
+                pass
+            finally:
                 session.close()
-                return
-            session.close()
         
         return await handler(event, data)

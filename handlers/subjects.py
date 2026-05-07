@@ -3,6 +3,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task
+from handlers.text_utils import get_message_name_input, escape_markdown
 
 router = Router()
 
@@ -11,10 +12,9 @@ class SubjectStates(StatesGroup):
 
 # ✅ ВСЕ 4 СТАТУСА
 STATUS_EMOJI = {
-    "not_done": "❌",
-    "done_not_submitted": "✅⏳",
-    "need_redo": "🔄",
-    "submitted": "🎉"
+    "not_done": "🔴",
+    "not_submitted": "🟡",
+    "submitted": "🟢"
 }
 
 CATEGORY_EMOJI = {
@@ -65,34 +65,21 @@ async def show_subject_tasks(callback: types.CallbackQuery):
         session.close()
         return
     
-    # Получаем все задачи предмета
+    # Получаем все задачи предмета без деления на "домашние/классные"
     all_tasks = session.query(Task).filter_by(subject_id=subject_id).all()
-    classwork_tasks = [t for t in all_tasks if t.task_type == "classwork"]
-    homework_tasks = [t for t in all_tasks if t.task_type == "homework"]
     
     # Формируем текст со ВСЕМИ задачами
-    text = f"📘 *{subject.name}*\n\n"
+    safe_subject_name = escape_markdown(subject.name)
+    text = f"📘 *{safe_subject_name}*\n\n"
     
     if not all_tasks:
         text += "📭 Нет задач.\n\n"
     else:
-        # Классные работы
-        if classwork_tasks:
-            text += "📚 КЛАССНЫЕ РАБОТЫ:\n"
-            for i, task in enumerate(classwork_tasks, 1):
-                status_emoji = STATUS_EMOJI.get(task.status, "❌")
-                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
-                text += f"{i}. {status_emoji} {task.name}\n"
-            text += "\n"
-        
-        # Домашние задания
-        if homework_tasks:
-            text += "📝 ДОМАШНИЕ ЗАДАНИЯ:\n"
-            for i, task in enumerate(homework_tasks, 1):
-                status_emoji = STATUS_EMOJI.get(task.status, "❌")
-                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
-                text += f"{i}. {status_emoji} {task.name}\n"
-            text += "\n"
+        text += "📋 ВАШИ РАБОТЫ:\n"
+        for i, task in enumerate(all_tasks, 1):
+            status_emoji = STATUS_EMOJI.get(task.status, "❌")
+            text += f"{i}. {status_emoji} {escape_markdown(task.name)}\n"
+        text += "\n"
     
     # Клавиатура с действиями
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -120,17 +107,31 @@ async def add_subject_start(callback: types.CallbackQuery, state: FSMContext):
 
 @router.message(SubjectStates.waiting_for_subject_name)
 async def add_subject_name(message: types.Message, state: FSMContext):
+    subject_name = get_message_name_input(message)
+    if not subject_name:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия предмета.")
+        return
+
     session = SessionLocal()
-    user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-    
-    subject = Subject(name=message.text, user_id=user.id)
-    session.add(subject)
-    session.commit()
-    session.close()
+    try:
+        user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+        if not user:
+            await message.answer("❌ Пользователь не найден. Нажмите /start.")
+            return
+        
+        subject = Subject(name=subject_name, user_id=user.id)
+        session.add(subject)
+        session.commit()
+    except Exception as e:
+        session.rollback()
+        await message.answer(f"❌ Не удалось создать предмет: {e}")
+        return
+    finally:
+        session.close()
     
     # ✅ После добавления — сразу показываем список предметов
     await message.answer(
-        f"✅ Предмет '{message.text}' добавлен!",
+        f"✅ Предмет '{subject_name}' добавлен!",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
             [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]

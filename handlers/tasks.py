@@ -4,6 +4,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task, File, Team
 from bot import bot
+from handlers.text_utils import get_message_name_input, escape_markdown
+from handlers.text_utils import get_message_name_input
 
 router = Router()
 
@@ -14,16 +16,14 @@ class TaskStates(StatesGroup):
 
 # ✅ ВСЕ 4 СТАТУСА
 STATUS_EMOJI = {
-    "not_done": "❌",
-    "done_not_submitted": "✅⏳",
-    "need_redo": "🔄",
-    "submitted": "🎉"
+    "not_done": "🔴",
+    "not_submitted": "🟡",
+    "submitted": "🟢"
 }
 
 STATUS_TEXT = {
     "not_done": "Не выполнена",
-    "done_not_submitted": "Выполнена, но не сдана",
-    "need_redo": "Нужно переделать",
+    "not_submitted": "Не сдана",
     "submitted": "Сдана"
 }
 
@@ -59,27 +59,11 @@ async def send_task_list(user_id, subject_id, message_text):
     if not tasks:
         text = f"📭 Нет задач по предмету '{subject_name}'"
     else:
-        # Разделяем на классные и домашние
-        classwork_tasks = [t for t in tasks if t.task_type == "classwork"]
-        homework_tasks = [t for t in tasks if t.task_type == "homework"]
-        
-        text = f"📋 ЗАДАЧИ ПО ПРЕДМЕТУ '{subject_name}':\n\n"
-        
-        if classwork_tasks:
-            text += "📚 КЛАССНЫЕ РАБОТЫ:\n"
-            for i, task in enumerate(classwork_tasks, 1):
-                status_emoji = STATUS_EMOJI.get(task.status, "❌")
-                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
-                text += f"{i}. {status_emoji} {task.name}\n"
-            text += "\n"
-        
-        if homework_tasks:
-            text += "📝 ДОМАШНИЕ ЗАДАНИЯ:\n"
-            for i, task in enumerate(homework_tasks, 1):
-                status_emoji = STATUS_EMOJI.get(task.status, "❌")
-                cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
-                text += f"{i}. {status_emoji} {task.name}\n"
-            text += "\n"
+        text = f"📋 ВАШИ РАБОТЫ ПО ПРЕДМЕТУ '{subject_name}':\n\n"
+        for i, task in enumerate(tasks, 1):
+            status_emoji = STATUS_EMOJI.get(task.status, "❌")
+            text += f"{i}. {status_emoji} {task.name}\n"
+        text += "\n"
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_task_to_subject_{subject_id}")],
@@ -114,8 +98,7 @@ async def show_all_tasks(callback: types.CallbackQuery):
             status_emoji = STATUS_EMOJI.get(task.status, "❌")
             cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
             subject_name = subject.name if subject else "Неизвестный предмет"
-            task_type_emoji = "📚" if task.task_type == "classwork" else "📝"
-            text += f"{i}. {status_emoji} {task_type_emoji} {cat_emoji} *{task.name}*\n"
+            text += f"{i}. {status_emoji} {cat_emoji} *{task.name}*\n"
             text += f"   📚 {subject_name}\n"
             text += f"   📋 {task.category}\n\n"
         
@@ -136,7 +119,7 @@ async def add_task_start(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(subject_id=subject_id)
     
     await callback.message.edit_text(
-        "📋 Выберите тип работы:",
+        "📋 Выберите категорию работы:",
         reply_markup=get_category_keyboard()
     )
     await state.set_state(TaskStates.waiting_for_category)
@@ -168,7 +151,11 @@ async def select_category(callback: types.CallbackQuery, state: FSMContext):
 @router.message(TaskStates.waiting_for_custom_category)
 async def save_custom_category(message: types.Message, state: FSMContext):
     """Сохранение своей категории"""
-    custom_category = message.text.strip()
+    custom_category = get_message_name_input(message)
+    if not custom_category:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия категории.")
+        return
+
     if len(custom_category) > 30:
         await message.answer("❌ Название категории не должно превышать 30 символов. Попробуйте снова:")
         return
@@ -181,6 +168,11 @@ async def save_custom_category(message: types.Message, state: FSMContext):
 @router.message(TaskStates.waiting_for_task_name)
 async def save_task(message: types.Message, state: FSMContext):
     """Сохранение задачи"""
+    task_name = get_message_name_input(message)
+    if not task_name:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия задачи.")
+        return
+
     data = await state.get_data()
     subject_id = data.get('subject_id')
     category = data.get('category', 'Упражнение')
@@ -203,9 +195,9 @@ async def save_task(message: types.Message, state: FSMContext):
         return
     
     task = Task(
-        name=message.text,
+        name=task_name,
         category=category,
-        task_type="homework",  # по умолчанию домашнее задание
+        task_type="homework",  # legacy-поле, больше не используется для разделения
         user_id=user.id,
         subject_id=subject_id,
         status="not_done"
@@ -215,11 +207,13 @@ async def save_task(message: types.Message, state: FSMContext):
     session.close()
     
     cat_emoji = CATEGORY_EMOJI.get(category, "📌")
+    safe_category = escape_markdown(category)
+    safe_task_name = escape_markdown(task_name)
     
     await message.answer(
         f"✅ Задача добавлена!\n\n"
-        f"{cat_emoji} *{category}*\n"
-        f"📝 {message.text}\n\n"
+        f"{cat_emoji} *{safe_category}*\n"
+        f"📝 {safe_task_name}\n\n"
         f"Статус: {STATUS_EMOJI['not_done']} {STATUS_TEXT['not_done']}",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -303,11 +297,13 @@ async def update_task_status(callback: types.CallbackQuery):
     # Расширенный маппинг статусов
     STATUS_MAP = {
         "not_done": "not_done",
-        "done_not_submitted": "done_not_submitted",
-        "need_redo": "need_redo",
+        "not_submitted": "not_submitted",
         "submitted": "submitted",
-        "done": "done_not_submitted",
-        "need": "need_redo",
+        # Обратная совместимость со старыми callback_data
+        "done_not_submitted": "not_submitted",
+        "need_redo": "not_submitted",
+        "done": "not_submitted",
+        "need": "not_submitted",
         "submit": "submitted",
         "not": "not_done",
     }

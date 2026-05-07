@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface Work {
@@ -54,6 +54,12 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
   const [legendExpanded, setLegendExpanded] = useState(false);
+  const [notification, setNotification] = useState<{ show: boolean; message: string; type: string }>({ show: false, message: '', type: '' });
+
+  const showNotification = (message: string, type: 'success' | 'error') => {
+    setNotification({ show: true, message, type });
+    setTimeout(() => setNotification({ show: false, message: '', type: '' }), 3000);
+  };
 
   const getStatusEmoji = (status: string) => {
     switch (status) {
@@ -67,15 +73,13 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const tasksRes = await fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`);
-        const tasksData = await tasksRes.json();
+        const tasksData = await fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`);
         const tasks = tasksData.tasks || [];
 
-        const subjectsRes = await fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`);
-        const subjectsData = await subjectsRes.json();
+        const subjectsData = await fetchJson<{ subjects?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`);
         const userSubjects = subjectsData.subjects || [];
 
-        const subjectsArray = [];
+        const subjectsArray: Array<{ id: number; name: string; works: Work[]; files: SubjectFile[] }> = [];
         for (const subj of userSubjects) {
           subjectsArray.push({
             id: subj.id,
@@ -85,24 +89,20 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           });
         }
         for (const subj of subjectsArray) {
-          const filesRes = await fetch(`${API_URL}/subjects/${subj.id}/files`);
-          const filesData = await filesRes.json();
+          const filesData = await fetchJson<{ files?: SubjectFile[] }>(`${API_URL}/subjects/${subj.id}/files`);
           subj.files = filesData.files || [];
         }
         setSubjects(subjectsArray);
 
-        const teamsRes = await fetch(`${API_URL}/users/${TELEGRAM_ID}/teams`);
-        const teamsData = await teamsRes.json();
+        const teamsData = await fetchJson<{ teams?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${TELEGRAM_ID}/teams`);
         const userTeams = teamsData.teams || [];
         
-        const teamsWithData = [];
+        const teamsWithData: Team[] = [];
         for (const team of userTeams) {
-          const tasksTeamRes = await fetch(`${API_URL}/teams/${team.id}/tasks`);
-          const tasksTeamData = await tasksTeamRes.json();
+          const tasksTeamData = await fetchJson<{ tasks?: TeamTask[] }>(`${API_URL}/teams/${team.id}/tasks`);
           const teamTasks = tasksTeamData.tasks || [];
           
-          const filesTeamRes = await fetch(`${API_URL}/teams/${team.id}/files`);
-          const filesTeamData = await filesTeamRes.json();
+          const filesTeamData = await fetchJson<{ files?: TeamFile[] }>(`${API_URL}/teams/${team.id}/files`);
           const teamFiles = filesTeamData.files || [];
           
           teamsWithData.push({
@@ -114,7 +114,8 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         }
         setTeams(teamsWithData);
       } catch (error) {
-        console.error(error);
+        console.error('Error loading files page:', error);
+        showNotification(error instanceof Error ? error.message : 'Ошибка загрузки данных', 'error');
       } finally {
         setLoading(false);
       }
@@ -123,7 +124,15 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   }, []);
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
-    window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+    try {
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      if (!win) {
+        showNotification('Браузер заблокировал открытие файла', 'error');
+      }
+    } catch (error) {
+      console.error(`Download failed for ${fileName}:`, error);
+      showNotification('Ошибка скачивания файла', 'error');
+    }
   };
 
   const formatFileSize = (bytes: number) => {
@@ -161,6 +170,12 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               </div>
             </div>
           </div>
+
+          {notification.show && (
+            <div className={`notification ${notification.type}`}>
+              {notification.type === 'success' ? '✓' : '✗'} {notification.message}
+            </div>
+          )}
           
           {/* ПРЕДМЕТЫ */}
           <div className="files-section">

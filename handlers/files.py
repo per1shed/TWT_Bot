@@ -70,8 +70,12 @@ def get_file_view_keyboard(file_id: int, source_type: str, source_id: int):
 @router.callback_query(lambda c: c.data.startswith("subject_files_"))
 async def show_subject_files(callback: types.CallbackQuery):
     parts = callback.data.split("_")
-    subject_id = int(parts[2])
-    page = int(parts[3]) if len(parts) > 3 else 0
+    try:
+        subject_id = int(parts[2])
+        page = int(parts[3]) if len(parts) > 3 else 0
+    except (IndexError, ValueError):
+        await callback.answer("Некорректные данные запроса", show_alert=True)
+        return
     
     session = SessionLocal()
     subject = session.query(Subject).filter_by(id=subject_id).first()
@@ -103,8 +107,12 @@ async def show_subject_files(callback: types.CallbackQuery):
 @router.callback_query(lambda c: c.data.startswith("team_files_"))
 async def show_team_files(callback: types.CallbackQuery):
     parts = callback.data.split("_")
-    team_id = int(parts[2])
-    page = int(parts[3]) if len(parts) > 3 else 0
+    try:
+        team_id = int(parts[2])
+        page = int(parts[3]) if len(parts) > 3 else 0
+    except (IndexError, ValueError):
+        await callback.answer("Некорректные данные запроса", show_alert=True)
+        return
     
     session = SessionLocal()
     team = session.query(Team).filter_by(id=team_id).first()
@@ -207,7 +215,12 @@ async def delete_subject_file(callback: types.CallbackQuery):
     session.commit()
     session.close()
     await callback.answer(f"✅ Файл '{file_name}' удален!")
-    await show_subject_files(callback)
+    await callback.message.edit_text(
+        "✅ Файл удален",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"subject_files_{subject_id}_0")]
+        ])
+    )
 
 @router.callback_query(lambda c: c.data.startswith("delete_file_team_"))
 async def delete_team_file(callback: types.CallbackQuery):
@@ -232,7 +245,12 @@ async def delete_team_file(callback: types.CallbackQuery):
     session.commit()
     session.close()
     await callback.answer(f"✅ Файл '{file_name}' удален!")
-    await show_team_files(callback)
+    await callback.message.edit_text(
+        "✅ Файл удален",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
+        ])
+    )
 
 @router.callback_query(lambda c: c.data.startswith("upload_file_subject_"))
 async def upload_file_to_subject(callback: types.CallbackQuery, state: FSMContext):

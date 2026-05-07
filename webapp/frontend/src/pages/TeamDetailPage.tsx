@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface TeamMember {
@@ -65,16 +65,16 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
 
   const loadData = async () => {
     try {
-      const [membersRes, filesRes, tasksRes] = await Promise.all([
-        fetch(`${API_URL}/teams/${teamId}/members`),
-        fetch(`${API_URL}/teams/${teamId}/files`),
-        fetch(`${API_URL}/teams/${teamId}/tasks`)
+      const [membersData, filesData, tasksData] = await Promise.all([
+        fetchJson<{ members?: TeamMember[] }>(`${API_URL}/teams/${teamId}/members`),
+        fetchJson<{ files?: TeamFile[] }>(`${API_URL}/teams/${teamId}/files`),
+        fetchJson<{ tasks?: TeamTask[] }>(`${API_URL}/teams/${teamId}/tasks`)
       ]);
-      setMembers((await membersRes.json()).members || []);
-      setFiles((await filesRes.json()).files || []);
-      setTasks((await tasksRes.json()).tasks || []);
+      setMembers(membersData.members || []);
+      setFiles(filesData.files || []);
+      setTasks(tasksData.tasks || []);
     } catch (error) {
-      showNotification('Ошибка загрузки', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка загрузки', 'error');
     } finally {
       setLoading(false);
     }
@@ -92,35 +92,27 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
       status: 'not_done'
     };
     try {
-      const response = await fetch(`${API_URL}/teams/${teamId}/tasks`, {
+      await fetchJson(`${API_URL}/teams/${teamId}/tasks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(taskData),
       });
-      if (response.ok) {
-        setNewTaskName('');
-        setShowAddTaskForm(false);
-        await loadData();
-        showNotification('Работа добавлена', 'success');
-      } else {
-        showNotification('Ошибка', 'error');
-      }
+      setNewTaskName('');
+      setShowAddTaskForm(false);
+      await loadData();
+      showNotification('Работа добавлена', 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     }
   };
 
   const handleStatusChange = async (taskId: number, newStatus: string) => {
     try {
-      const response = await fetch(`${API_URL}/team-tasks/${taskId}/status?status=${newStatus}`, { method: 'POST' });
-      if (response.ok) {
-        await loadData();
-        showNotification(`Статус изменён на ${getStatusInfo(newStatus).label}`, 'success');
-      } else {
-        showNotification('Ошибка', 'error');
-      }
+      await fetchJson(`${API_URL}/team-tasks/${taskId}/status?status=${newStatus}`, { method: 'POST' });
+      await loadData();
+      showNotification(`Статус изменён на ${getStatusInfo(newStatus).label}`, 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     }
   };
 
@@ -132,15 +124,11 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
     formData.append('file', file);
     formData.append('telegram_id', String(TELEGRAM_ID));
     try {
-      const response = await fetch(`${API_URL}/teams/${teamId}/upload`, { method: 'POST', body: formData });
-      if (response.ok) {
-        await loadData();
-        showNotification('Файл загружен', 'success');
-      } else {
-        showNotification('Ошибка', 'error');
-      }
+      await fetchJson(`${API_URL}/teams/${teamId}/upload`, { method: 'POST', body: formData });
+      await loadData();
+      showNotification('Файл загружен', 'success');
     } catch (error) {
-      showNotification('Ошибка соединения', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
     } finally {
       setUploading(false);
       event.target.value = '';
@@ -148,21 +136,25 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   };
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
-    window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+    try {
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      if (!win) {
+        showNotification('Браузер заблокировал открытие файла', 'error');
+      }
+    } catch (error) {
+      console.error(`Download failed for ${fileName}:`, error);
+      showNotification('Ошибка скачивания файла', 'error');
+    }
   };
 
   const handleDeleteFile = async (fileId: number, fileName: string) => {
     if (window.confirm(`Удалить файл "${fileName}"?`)) {
       try {
-        const response = await fetch(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
-        if (response.ok) {
-          await loadData();
-          showNotification('Файл удалён', 'success');
-        } else {
-          showNotification('Ошибка', 'error');
-        }
+        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
+        await loadData();
+        showNotification('Файл удалён', 'success');
       } catch (error) {
-        showNotification('Ошибка соединения', 'error');
+        showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
       }
     }
   };
@@ -170,19 +162,15 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   const handleLeaveTeam = async () => {
     if (window.confirm(`Покинуть бригаду "${teamName}"?`)) {
       try {
-        const response = await fetch(`${API_URL}/teams/${teamId}/leave`, {
+        await fetchJson(`${API_URL}/teams/${teamId}/leave`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ telegram_id: TELEGRAM_ID })
         });
-        if (response.ok) {
-          showNotification('Вы покинули бригаду', 'success');
-          setTimeout(() => onBack(), 1000);
-        } else {
-          showNotification('Ошибка', 'error');
-        }
+        showNotification('Вы покинули бригаду', 'success');
+        setTimeout(() => onBack(), 1000);
       } catch (error) {
-        showNotification('Ошибка соединения', 'error');
+        showNotification(error instanceof Error ? error.message : 'Ошибка соединения', 'error');
       }
     }
   };

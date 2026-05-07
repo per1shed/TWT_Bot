@@ -119,6 +119,25 @@ with engine.connect() as conn:
     conn.commit()
 
 Base.metadata.create_all(engine)
+
+# Лёгкая авто-миграция для старых БД без users.is_blocked
+with engine.connect() as conn:
+    cols = conn.execute(text("PRAGMA table_info(users)")).fetchall()
+    col_names = {row[1] for row in cols}
+    if "is_blocked" not in col_names:
+        conn.execute(text("ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT 0"))
+        conn.commit()
+
+    # Миграция старых 4 статусов в новую модель из 3 статусов:
+    # done_not_submitted + need_redo -> not_submitted
+    conn.execute(text(
+        "UPDATE tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
+    ))
+    conn.execute(text(
+        "UPDATE team_tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
+    ))
+    conn.commit()
+
 SessionLocal = sessionmaker(bind=engine)
 
 print("✅ База данных готова (WAL режим включён)")

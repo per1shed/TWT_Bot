@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface Team {
@@ -34,8 +34,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
 
   const loadTeams = async () => {
     try {
-      const response = await fetch(`${API_URL}/users/${TELEGRAM_ID}/teams`);
-      const data = await response.json();
+      const data = await fetchJson<{ error?: string; teams?: Team[] }>(`${API_URL}/users/${TELEGRAM_ID}/teams`);
       
       if (data.error) {
         setError(typeof data.error === 'string' ? data.error : 'Ошибка загрузки бригад');
@@ -62,23 +61,17 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
     setError(null);
     
     try {
-      const response = await fetch(`${API_URL}/teams?name=${encodeURIComponent(newTeamName)}&telegram_id=${TELEGRAM_ID}`, {
+      const data = await fetchJson<{ code?: string }>(`${API_URL}/teams?name=${encodeURIComponent(newTeamName)}&telegram_id=${TELEGRAM_ID}`, {
         method: 'POST',
       });
-      
-      const data = await response.json();
-      
-      if (response.ok) {
-        setInviteCode(data.code);
-        setNewTeamName('');
-        setShowCreateForm(false);
-        loadTeams();
-      } else {
-        setError(data.detail || 'Ошибка при создании бригады');
-      }
+
+      setInviteCode(data.code || null);
+      setNewTeamName('');
+      setShowCreateForm(false);
+      loadTeams();
     } catch (err) {
       console.error('Error creating team:', err);
-      setError('Ошибка соединения с сервером');
+      setError(err instanceof Error ? err.message : 'Ошибка соединения с сервером');
     }
   };
 
@@ -91,7 +84,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
     setError(null);
     
     try {
-      const response = await fetch(`${API_URL}/teams/join`, {
+      const data = await fetchJson<{ team_name?: string }>(`${API_URL}/teams/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -99,32 +92,30 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
           telegram_id: TELEGRAM_ID
         }),
       });
-      
-      const data = await response.json();
-      
-      if (response.ok) {
-        setJoinCode('');
-        setShowJoinForm(false);
-        loadTeams();
-        setError(`Успешно вступление в бригаду "${data.team_name}"`);
-        setTimeout(() => setError(null), 3000);
-      } else {
-        setError(data.detail || 'Неверный код приглашения');
-      }
+
+      setJoinCode('');
+      setShowJoinForm(false);
+      loadTeams();
+      setError(`Успешно вступление в бригаду "${data.team_name || ''}"`);
+      setTimeout(() => setError(null), 3000);
     } catch (err) {
       console.error('Error joining team:', err);
-      setError('Ошибка соединения с сервером');
+      setError(err instanceof Error ? err.message : 'Ошибка соединения с сервером');
     }
   };
 
   const copyToClipboard = async () => {
     if (inviteCode) {
       try {
+        if (!navigator.clipboard) {
+          throw new Error('Clipboard API недоступен в этом браузере');
+        }
         await navigator.clipboard.writeText(inviteCode);
         setCopySuccess(true);
         setTimeout(() => setCopySuccess(false), 2000);
       } catch (err) {
         console.error('Failed to copy:', err);
+        setError(err instanceof Error ? err.message : 'Не удалось скопировать код');
       }
     }
   };

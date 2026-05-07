@@ -33,6 +33,13 @@ def get_db():
 def generate_invite_code():
     return ''.join(random.choices(string.ascii_uppercase + string.digits, k=10))
 
+
+def normalize_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 TELEGRAM_API_URL = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
@@ -87,6 +94,10 @@ async def get_subjects(telegram_id: int):
 
 @app.post("/api/users/{telegram_id}/subjects")
 async def create_subject(telegram_id: int, name: str):
+    name = normalize_name(name)
+    if not name:
+        raise HTTPException(400, "Subject name is required")
+
     db = get_db()
     cur = db.cursor()
     cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
@@ -150,8 +161,8 @@ async def create_user_task(telegram_id: int, data: dict = Body(...)):
     if not user:
         db.close()
         raise HTTPException(404, "User not found")
-    name = data.get("name")
-    category = data.get("category")
+    name = normalize_name(data.get("name"))
+    category = normalize_name(data.get("category"))
     subject_id = data.get("subject_id")
     if not name or not category or not subject_id:
         db.close()
@@ -202,6 +213,10 @@ async def get_user_teams(telegram_id: int):
 
 @app.post("/api/teams")
 async def create_team(name: str, telegram_id: int):
+    name = normalize_name(name)
+    if not name:
+        raise HTTPException(400, "Team name is required")
+
     db = get_db()
     cur = db.cursor()
     cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
@@ -355,8 +370,8 @@ async def get_team_tasks(team_id: int):
 async def create_team_task(team_id: int, data: dict = Body(...)):
     db = get_db()
     cur = db.cursor()
-    name = data.get("name")
-    category = data.get("category")
+    name = normalize_name(data.get("name"))
+    category = normalize_name(data.get("category"))
     telegram_id = data.get("telegram_id")
     if not name or not category or not telegram_id:
         db.close()
@@ -366,8 +381,16 @@ async def create_team_task(team_id: int, data: dict = Body(...)):
     if not user:
         db.close()
         raise HTTPException(404, "User not found")
-    cur.execute("INSERT INTO team_tasks (name, category, status, team_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (name, category, 'not_done', team_id, user["id"], datetime.now().isoformat()))
+    cur.execute("SELECT id FROM subjects WHERE user_id = ? ORDER BY id LIMIT 1", (user["id"],))
+    subject = cur.fetchone()
+    if not subject:
+        db.close()
+        raise HTTPException(400, "At least one subject is required before creating team task")
+
+    cur.execute(
+        "INSERT INTO team_tasks (name, category, status, team_id, subject_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (name, category, 'not_done', team_id, subject["id"], user["id"], datetime.now().isoformat())
+    )
     db.commit()
     task_id = cur.lastrowid
     db.close()

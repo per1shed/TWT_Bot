@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import { API_URL, fetchJson } from '../utils/api';
 
-const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
 
 interface Subject {
@@ -40,13 +40,10 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
 
   const loadSubjects = async () => {
     try {
-      const [subjectsRes, tasksRes] = await Promise.all([
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
-        fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`)
+      const [subjectsData, tasksData] = await Promise.all([
+        fetchJson<{ subjects?: Subject[] }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
+        fetchJson<{ tasks?: UserTask[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`)
       ]);
-
-      const subjectsData = await subjectsRes.json();
-      const tasksData = await tasksRes.json();
 
       const tasksBySubjectName = (tasksData.tasks || []).reduce((acc: Record<string, number>, task: UserTask) => {
         const key = (task.subject_name || '').trim().toLowerCase();
@@ -84,21 +81,17 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     }
     
     try {
-      const response = await fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects?name=${encodeURIComponent(newSubjectName)}`, {
+      await fetchJson(`${API_URL}/users/${TELEGRAM_ID}/subjects?name=${encodeURIComponent(newSubjectName)}`, {
         method: 'POST',
       });
-      
-      if (response.ok) {
-        setNewSubjectName('');
-        setShowForm(false);
-        await loadSubjects();
-        showNotification('Предмет успешно добавлен', 'success');
-      } else {
-        showNotification('Ошибка при добавлении предмета', 'error');
-      }
+
+      setNewSubjectName('');
+      setShowForm(false);
+      await loadSubjects();
+      showNotification('Предмет успешно добавлен', 'success');
     } catch (error) {
       console.error('Error adding subject:', error);
-      showNotification('Ошибка соединения с сервером', 'error');
+      showNotification(error instanceof Error ? error.message : 'Ошибка соединения с сервером', 'error');
     }
   };
 
@@ -106,21 +99,15 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     if (window.confirm(`Удалить предмет "${subjectName}"? Все работы и файлы предмета также будут удалены.`)) {
       setDeletingId(subjectId);
       try {
-        const response = await fetch(`${API_URL}/subjects/${subjectId}?telegram_id=${TELEGRAM_ID}`, {
+        await fetchJson(`${API_URL}/subjects/${subjectId}?telegram_id=${TELEGRAM_ID}`, {
           method: 'DELETE',
         });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-          await loadSubjects();
-          showNotification('Предмет удалён', 'success');
-        } else {
-          showNotification(data.detail || 'Ошибка при удалении предмета', 'error');
-        }
+
+        await loadSubjects();
+        showNotification('Предмет удалён', 'success');
       } catch (error) {
         console.error('Error deleting subject:', error);
-        showNotification('Ошибка соединения с сервером', 'error');
+        showNotification(error instanceof Error ? error.message : 'Ошибка соединения с сервером', 'error');
       } finally {
         setDeletingId(null);
       }

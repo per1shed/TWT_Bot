@@ -8,6 +8,7 @@ from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_af
 import secrets
 import string
 from bot import bot
+from handlers.text_utils import get_message_name_input, escape_markdown
 
 router = Router()
 
@@ -23,16 +24,14 @@ def generate_invite_code():
     return ''.join(secrets.choice(alphabet) for _ in range(16))
 
 STATUS_EMOJI = {
-    "not_done": "❌",
-    "done_not_submitted": "✅⏳",
-    "need_redo": "🔄",
-    "submitted": "🎉"
+    "not_done": "🔴",
+    "not_submitted": "🟡",
+    "submitted": "🟢"
 }
 
 STATUS_TEXT = {
     "not_done": "Не выполнена",
-    "done_not_submitted": "Выполнена, но не сдана",
-    "need_redo": "Нужно переделать",
+    "not_submitted": "Не сдана",
     "submitted": "Сдана"
 }
 
@@ -100,8 +99,9 @@ async def select_team(callback: types.CallbackQuery):
     session = SessionLocal()
     team = session.query(Team).filter_by(id=team_id).first()
     if team:
+        safe_team_name = escape_markdown(team.name)
         await callback.message.edit_text(
-            f"👥 БРИГАДА: *{team.name}*\n\nВыберите действие:",
+            f"👥 БРИГАДА: *{safe_team_name}*\n\nВыберите действие:",
             parse_mode="Markdown",
             reply_markup=get_team_actions_keyboard(team_id, team.name)
         )
@@ -118,16 +118,33 @@ async def create_team_start(callback: types.CallbackQuery, state: FSMContext):
 
 @router.message(TeamStates.waiting_for_team_name)
 async def create_team_name(message: types.Message, state: FSMContext):
+    team_name = get_message_name_input(message)
+    if not team_name:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия бригады.")
+        return
+
     session = SessionLocal()
-    user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-    invite_code = generate_invite_code()
-    team = Team(name=message.text, invite_code=invite_code, created_by=user.id)
-    session.add(team)
-    session.flush()
-    user.teams.append(team)
-    session.commit()
+    try:
+        user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+        if not user:
+            await message.answer("❌ Пользователь не найден. Нажмите /start.")
+            return
+
+        invite_code = generate_invite_code()
+        team = Team(name=team_name, invite_code=invite_code, created_by=user.id)
+        session.add(team)
+        session.flush()
+        user.teams.append(team)
+        session.commit()
+    except Exception as e:
+        session.rollback()
+        await message.answer(f"❌ Не удалось создать бригаду: {e}")
+        return
+    finally:
+        session.close()
+
     await message.answer(
-        f"✅ Бригада *{message.text}* создана!\n\n"
+        f"✅ Бригада *{team_name}* создана!\n\n"
         f"🔑 Код приглашения: `{invite_code}`\n\n"
         f"📋 Поделитесь этим кодом с участниками.\n"
         f"⚠️ Код чувствителен к регистру!\n\n"
@@ -136,7 +153,6 @@ async def create_team_name(message: types.Message, state: FSMContext):
         reply_markup=get_after_action_keyboard(team.id)
     )
     await state.clear()
-    session.close()
 
 
 @router.callback_query(lambda c: c.data == "join_team")
@@ -164,6 +180,7 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
         session.close()
         return
     user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+    safe_team_name = escape_markdown(team.name)
     if team in user.teams:
         await message.answer(
             f"❌ Вы уже состоите в бригаде '{team.name}'!",
@@ -175,7 +192,8 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
     user.teams.append(team)
     session.commit()
     username = user.username or f"id{user.telegram_id}"
-    notification_text = f"👋 *{username}* присоединился(ась) к бригаде *{team.name}*!\n\n👥 Теперь в бригаде {len(team.members)} участников."
+    safe_username = escape_markdown(username)
+    notification_text = f"👋 *{safe_username}* присоединился(ась) к бригаде *{safe_team_name}*!\n\n👥 Теперь в бригаде {len(team.members)} участников."
     for member in team.members:
         if member.telegram_id == message.from_user.id:
             continue
@@ -183,14 +201,14 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
             await bot.send_message(member.telegram_id, notification_text, parse_mode="Markdown")
             await bot.send_message(
                 member.telegram_id,
-                f"👥 БРИГАДА: *{team.name}*\n\nВыберите действие:",
+                f"👥 БРИГАДА: *{safe_team_name}*\n\nВыберите действие:",
                 parse_mode="Markdown",
                 reply_markup=get_team_actions_keyboard(team.id, team.name)
             )
         except Exception as e:
             print(f"Не удалось отправить сообщение пользователю {member.telegram_id}: {e}")
     await message.answer(
-        f"✅ Вы вступили в бригаду *{team.name}*!\n\n"
+        f"✅ Вы вступили в бригаду *{safe_team_name}*!\n\n"
         f"👥 Теперь вы можете:\n"
         f"• Добавлять командные задачи\n"
         f"• Отслеживать статус задач\n"
@@ -198,7 +216,7 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
         parse_mode="Markdown"
     )
     await message.answer(
-        f"👥 БРИГАДА: *{team.name}*\n\nВыберите действие:",
+        f"👥 БРИГАДА: *{safe_team_name}*\n\nВыберите действие:",
         parse_mode="Markdown",
         reply_markup=get_team_actions_keyboard(team.id, team.name)
     )
@@ -261,7 +279,11 @@ async def select_team_task_category(callback: types.CallbackQuery, state: FSMCon
 
 @router.message(TeamStates.waiting_for_custom_category)
 async def save_team_custom_category(message: types.Message, state: FSMContext):
-    custom_category = message.text.strip()
+    custom_category = get_message_name_input(message)
+    if not custom_category:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия категории.")
+        return
+
     if len(custom_category) > 30:
         await message.answer("❌ Название категории не должно превышать 30 символов. Попробуйте снова:")
         return
@@ -272,6 +294,11 @@ async def save_team_custom_category(message: types.Message, state: FSMContext):
 
 @router.message(TeamStates.waiting_for_task_name)
 async def save_team_task(message: types.Message, state: FSMContext):
+    task_name = get_message_name_input(message)
+    if not task_name:
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия задачи.")
+        return
+
     data = await state.get_data()
     team_id = data.get('team_id')
     category = data.get('category', 'Упражнение')
@@ -293,8 +320,12 @@ async def save_team_task(message: types.Message, state: FSMContext):
         return
     team_name = team.name if team else "Неизвестная бригада"
     username = user.username or f"id{user.telegram_id}"
+    safe_team_name = escape_markdown(team_name)
+    safe_category = escape_markdown(category)
+    safe_task_name = escape_markdown(task_name)
+    safe_username = escape_markdown(username)
     team_task = TeamTask(
-        name=message.text,
+        name=task_name,
         category=category,
         team_id=team_id,
         subject_id=subject.id,
@@ -306,9 +337,9 @@ async def save_team_task(message: types.Message, state: FSMContext):
     session.close()
     cat_emoji = CATEGORY_EMOJI.get(category, "📌")
     await message.answer(
-        f"✅ Командная задача добавлена в бригаду *{team_name}*!\n\n"
-        f"{cat_emoji} *{category}*\n"
-        f"📝 {message.text}\n\n"
+        f"✅ Командная задача добавлена в бригаду *{safe_team_name}*!\n\n"
+        f"{cat_emoji} *{safe_category}*\n"
+        f"📝 {safe_task_name}\n\n"
         f"Статус: {STATUS_EMOJI['not_done']} {STATUS_TEXT['not_done']}\n\n"
         f"Что дальше?",
         parse_mode="Markdown",
@@ -316,9 +347,9 @@ async def save_team_task(message: types.Message, state: FSMContext):
     )
     await notify_team_members(
         team_id,
-        f"📢 *{username}* добавил(а) новую командную задачу в бригаду *{team_name}*!\n\n"
-        f"{cat_emoji} *{category}*\n"
-        f"📝 {message.text}\n\n"
+        f"📢 *{safe_username}* добавил(а) новую командную задачу в бригаду *{safe_team_name}*!\n\n"
+        f"{cat_emoji} *{safe_category}*\n"
+        f"📝 {safe_task_name}\n\n"
         f"Статус: {STATUS_EMOJI['not_done']} {STATUS_TEXT['not_done']}",
         exclude_user_id=message.from_user.id,
         send_menu=True
@@ -353,11 +384,13 @@ async def update_team_task_status(callback: types.CallbackQuery):
         return
     STATUS_MAP = {
         "not_done": "not_done",
-        "done_not_submitted": "done_not_submitted",
-        "need_redo": "need_redo",
+        "not_submitted": "not_submitted",
         "submitted": "submitted",
-        "done": "done_not_submitted",
-        "need": "need_redo",
+        # Обратная совместимость со старым форматом callback_data
+        "done_not_submitted": "not_submitted",
+        "need_redo": "not_submitted",
+        "done": "not_submitted",
+        "need": "not_submitted",
         "submit": "submitted",
         "not": "not_done",
     }
@@ -379,20 +412,24 @@ async def update_team_task_status(callback: types.CallbackQuery):
     old_status_text = STATUS_TEXT.get(task.status, "Неизвестно")
     username = user.username if user.username else f"id{user.telegram_id}"
     team_name = team.name if team else "Неизвестная бригада"
+    safe_username = escape_markdown(username)
+    safe_team_name = escape_markdown(team_name)
+    safe_task_name = escape_markdown(task_name)
+    safe_task_category = escape_markdown(task_category)
     task.status = status
     session.commit()
     session.close()
     status_emoji = STATUS_EMOJI.get(status, "❌")
     status_text = STATUS_TEXT.get(status, "Неизвестно")
     await callback.message.edit_text(
-        f"✅ Статус задачи '*{task_name}*' обновлен на: {status_emoji} {status_text}",
+        f"✅ Статус задачи '*{safe_task_name}*' обновлен на: {status_emoji} {status_text}",
         parse_mode="Markdown",
         reply_markup=get_after_action_keyboard(team_id)
     )
     notification_text = (
-        f"🔄 *{username}* изменил(а) статус командной задачи в бригаде *{team_name}*!\n\n"
-        f"📝 *{task_name}*\n"
-        f"📋 Категория: {task_category}\n\n"
+        f"🔄 *{safe_username}* изменил(а) статус командной задачи в бригаде *{safe_team_name}*!\n\n"
+        f"📝 *{safe_task_name}*\n"
+        f"📋 Категория: {safe_task_category}\n\n"
         f"Статус изменен с: {old_status_emoji} {old_status_text}\n\n"
         f"на: {status_emoji} {status_text}"
     )
@@ -428,17 +465,20 @@ async def delete_team_task(callback: types.CallbackQuery):
     username = user.username if user.username else f"id{user.telegram_id}"
     team = session.query(Team).filter_by(id=team_id).first()
     team_name = team.name if team else "Неизвестная бригада"
+    safe_task_name = escape_markdown(task_name)
+    safe_username = escape_markdown(username)
+    safe_team_name = escape_markdown(team_name)
     session.delete(task)
     session.commit()
     session.close()
     await callback.message.edit_text(
-        f"🗑 Командная задача '*{task_name}*' удалена!",
+        f"🗑 Командная задача '*{safe_task_name}*' удалена!",
         parse_mode="Markdown",
         reply_markup=get_after_action_keyboard(team_id)
     )
     notification_text = (
-        f"🗑 *{username}* удалил(а) командную задачу в бригаде *{team_name}*!\n\n"
-        f"📝 *{task_name}*"
+        f"🗑 *{safe_username}* удалил(а) командную задачу в бригаде *{safe_team_name}*!\n\n"
+        f"📝 *{safe_task_name}*"
     )
     await notify_team_members(
         team_id,

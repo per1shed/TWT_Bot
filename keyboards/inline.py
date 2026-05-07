@@ -56,12 +56,11 @@ def get_category_keyboard():
 
 
 def get_task_status_keyboard(task_id: int, subject_id: int):
-    """Клавиатура выбора статуса для задачи (4 статуса)"""
+    """Клавиатура выбора статуса для задачи (3 статуса)"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="❌ Не выполнена", callback_data=f"status_{task_id}_{subject_id}_not_done")],
-        [InlineKeyboardButton(text="✅⏳ Выполнена, но не сдана", callback_data=f"status_{task_id}_{subject_id}_done_not_submitted")],
-        [InlineKeyboardButton(text="🔄 Нужно переделать", callback_data=f"status_{task_id}_{subject_id}_need_redo")],
-        [InlineKeyboardButton(text="🎉 Сдана", callback_data=f"status_{task_id}_{subject_id}_submitted")],
+        [InlineKeyboardButton(text="🔴 Не выполнена", callback_data=f"status_{task_id}_{subject_id}_not_done")],
+        [InlineKeyboardButton(text="🟡 Не сдана", callback_data=f"status_{task_id}_{subject_id}_not_submitted")],
+        [InlineKeyboardButton(text="🟢 Сдана", callback_data=f"status_{task_id}_{subject_id}_submitted")],
         [InlineKeyboardButton(text="🗑 Удалить задачу", callback_data=f"delete_task_{task_id}_{subject_id}")],
         [InlineKeyboardButton(text="◀️ Назад", callback_data=f"edit_task_{subject_id}")]
     ])
@@ -109,7 +108,7 @@ def get_team_tasks_keyboard(tasks, team_id: int):
     """Клавиатура со списком командных задач"""
     buttons = []
     for task in tasks:
-        status_emoji = {"not_done": "❌", "done_not_submitted": "✅⏳", "need_redo": "🔄", "submitted": "🎉"}.get(task.status, "❌")
+        status_emoji = {"not_done": "🔴", "not_submitted": "🟡", "submitted": "🟢"}.get(task.status, "🔴")
         cat_emoji = {"Упражнение": "📝", "Лабораторная работа": "🔬"}.get(task.category, "📌")
         buttons.append([InlineKeyboardButton(text=f"{status_emoji} {cat_emoji} {task.name}", callback_data=f"team_task_edit_{team_id}_{task.id}")])
     buttons.append([InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_team_task_{team_id}")])
@@ -119,12 +118,11 @@ def get_team_tasks_keyboard(tasks, team_id: int):
 
 
 def get_team_task_status_keyboard(task_id: int, team_id: int):
-    """Клавиатура выбора статуса для командной задачи (4 статуса)"""
+    """Клавиатура выбора статуса для командной задачи (3 статуса)"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="❌ Не выполнена", callback_data=f"team_status_{task_id}_{team_id}_not_done")],
-        [InlineKeyboardButton(text="✅⏳ Выполнена, но не сдана", callback_data=f"team_status_{task_id}_{team_id}_done_not_submitted")],
-        [InlineKeyboardButton(text="🔄 Нужно переделать", callback_data=f"team_status_{task_id}_{team_id}_need_redo")],
-        [InlineKeyboardButton(text="🎉 Сдана", callback_data=f"team_status_{task_id}_{team_id}_submitted")],
+        [InlineKeyboardButton(text="🔴 Не выполнена", callback_data=f"team_status_{task_id}_{team_id}_not_done")],
+        [InlineKeyboardButton(text="🟡 Не сдана", callback_data=f"team_status_{task_id}_{team_id}_not_submitted")],
+        [InlineKeyboardButton(text="🟢 Сдана", callback_data=f"team_status_{task_id}_{team_id}_submitted")],
         [InlineKeyboardButton(text="🗑 Удалить", callback_data=f"team_delete_task_{task_id}_{team_id}")],
         [InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_tasks_{team_id}")]
     ])
