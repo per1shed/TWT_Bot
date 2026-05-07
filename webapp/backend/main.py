@@ -65,10 +65,25 @@ async def get_subjects(telegram_id: int):
     if not user:
         db.close()
         return {"subjects": []}
-    cur.execute("SELECT id, name FROM subjects WHERE user_id = ?", (user["id"],))
+    cur.execute("""
+        SELECT
+            s.id,
+            s.name,
+            COUNT(t.id) as tasks_count
+        FROM subjects s
+        LEFT JOIN tasks t ON t.subject_id = s.id
+        WHERE s.user_id = ?
+        GROUP BY s.id, s.name
+        ORDER BY s.id DESC
+    """, (user["id"],))
     subjects = cur.fetchall()
     db.close()
-    return {"subjects": [{"id": s["id"], "name": s["name"]} for s in subjects]}
+    return {
+        "subjects": [
+            {"id": s["id"], "name": s["name"], "tasks_count": s["tasks_count"]}
+            for s in subjects
+        ]
+    }
 
 @app.post("/api/users/{telegram_id}/subjects")
 async def create_subject(telegram_id: int, name: str):
@@ -427,15 +442,25 @@ async def download_file(file_id: int, telegram_id: int):
     db.close()
     if not file:
         raise HTTPException(404, "File not found")
-    async with httpx.AsyncClient() as client:
-        res = await client.post(f"{TELEGRAM_API_URL}/getFile", json={"file_id": file["file_id"]})
-        result = res.json()
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            res = await client.post(f"{TELEGRAM_API_URL}/getFile", json={"file_id": file["file_id"]})
+            result = res.json()
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Telegram API timeout while getting file metadata")
+    except httpx.RequestError:
+        raise HTTPException(502, "Telegram API request failed while getting file metadata")
     if not result.get("ok"):
         raise HTTPException(500, "Telegram error")
     file_url = f"https://api.telegram.org/file/bot{BOT_TOKEN}/{result['result']['file_path']}"
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(file_url)
-        content = resp.content
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(file_url)
+            content = resp.content
+    except httpx.TimeoutException:
+        raise HTTPException(504, "Telegram API timeout while downloading file")
+    except httpx.RequestError:
+        raise HTTPException(502, "Telegram API request failed while downloading file")
     encoded_name = quote(file["file_name"])
     return StreamingResponse(io.BytesIO(content), media_type="application/octet-stream",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_name}"})

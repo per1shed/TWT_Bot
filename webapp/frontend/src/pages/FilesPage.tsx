@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import LegendStatus from '../components/LegendStatus';
 
 const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
@@ -22,6 +23,15 @@ interface SubjectFile {
   subject_name: string;
 }
 
+interface TeamTask {
+  id: number;
+  name: string;
+  category: string;
+  status: string;
+  team_id: number;
+  team_name: string;
+}
+
 interface TeamFile {
   id: number;
   file_name: string;
@@ -29,14 +39,6 @@ interface TeamFile {
   uploaded_at: string;
   uploaded_by: string;
   team_id: number;
-  team_name: string;
-}
-
-interface TeamTask {
-  id: number;
-  name: string;
-  category: string;
-  status: string;
   team_name: string;
 }
 
@@ -51,6 +53,7 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [subjects, setSubjects] = useState<{ id: number; name: string; works: Work[]; files: SubjectFile[] }[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
+  const [legendExpanded, setLegendExpanded] = useState(false);
 
   const getStatusEmoji = (status: string) => {
     switch (status) {
@@ -64,7 +67,6 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        // 1. Предметы и их работы (tasks) и файлы
         const tasksRes = await fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`);
         const tasksData = await tasksRes.json();
         const tasks = tasksData.tasks || [];
@@ -82,7 +84,6 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             files: []
           });
         }
-        // Загружаем файлы для каждого предмета
         for (const subj of subjectsArray) {
           const filesRes = await fetch(`${API_URL}/subjects/${subj.id}/files`);
           const filesData = await filesRes.json();
@@ -90,40 +91,28 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         }
         setSubjects(subjectsArray);
 
-        // 2. Бригады: их задачи и файлы
         const teamsRes = await fetch(`${API_URL}/users/${TELEGRAM_ID}/teams`);
         const teamsData = await teamsRes.json();
         const userTeams = teamsData.teams || [];
-        const teamsArray = [];
+        
+        const teamsWithData = [];
         for (const team of userTeams) {
-          // Задачи бригады
-          let teamTasks: TeamTask[] = [];
-          try {
-            const tasksResTeam = await fetch(`${API_URL}/teams/${team.id}/tasks`);
-            const tasksDataTeam = await tasksResTeam.json();
-            teamTasks = (tasksDataTeam.tasks || []).map((t: any) => ({
-              ...t,
-              team_name: team.name
-            }));
-          } catch(e) { console.error(e); }
-          // Файлы бригады
-          let teamFiles: TeamFile[] = [];
-          try {
-            const filesResTeam = await fetch(`${API_URL}/teams/${team.id}/files`);
-            const filesDataTeam = await filesResTeam.json();
-            teamFiles = (filesDataTeam.files || []).map((f: any) => ({
-              ...f,
-              team_name: team.name
-            }));
-          } catch(e) { console.error(e); }
-          teamsArray.push({
+          const tasksTeamRes = await fetch(`${API_URL}/teams/${team.id}/tasks`);
+          const tasksTeamData = await tasksTeamRes.json();
+          const teamTasks = tasksTeamData.tasks || [];
+          
+          const filesTeamRes = await fetch(`${API_URL}/teams/${team.id}/files`);
+          const filesTeamData = await filesTeamRes.json();
+          const teamFiles = filesTeamData.files || [];
+          
+          teamsWithData.push({
             id: team.id,
             name: team.name,
-            tasks: teamTasks,
-            files: teamFiles
+            tasks: teamTasks.map((t: any) => ({ ...t, team_name: team.name })),
+            files: teamFiles.map((f: any) => ({ ...f, team_name: team.name }))
           });
         }
-        setTeams(teamsArray);
+        setTeams(teamsWithData);
       } catch (error) {
         console.error(error);
       } finally {
@@ -154,26 +143,37 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     }
   };
 
+  const handleLegendToggle = (expanded: boolean) => {
+    setLegendExpanded(expanded);
+  };
+
   if (loading) return <div className="loading">Загрузка...</div>;
 
   return (
     <>
       <main>
-        <div className="card">
-          <h2>Файлы и работы</h2>
-
+        <div className={`card files-page-card ${legendExpanded ? 'legend-expanded' : ''}`}>
+          <div className="files-header">
+            <div style={{ position: 'relative', textAlign: 'center' }}>
+              <h2 style={{ margin: 0, paddingTop: '10px' }}>Файлы и работы</h2>
+              <div style={{ position: 'absolute', right: 0, top: 0 }}>
+                <LegendStatus position="top-right" onToggle={handleLegendToggle} />
+              </div>
+            </div>
+          </div>
+          
           {/* ПРЕДМЕТЫ */}
           <div className="files-section">
             <h3>Предметы</h3>
             {subjects.map(subject => (
               <div key={subject.id} className="subject-block">
-                <h4>📖 {subject.name}</h4>
+                <h4> {subject.name}</h4>
                 {subject.works.length > 0 && (
                   <div>
                     <div className="subcategory-title">Работы:</div>
                     {subject.works.map(work => (
                       <div key={work.id} className="task-file-item">
-                        <span className="task-status">{getStatusEmoji(work.status)}</span>
+                        <span className="task-status" style={{ marginRight: '8px' }}>{getStatusEmoji(work.status)}</span>
                         <span className="task-name">{work.name}</span>
                         <span className="task-category"> | {work.category}</span>
                       </div>
@@ -196,12 +196,14 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                     ))}
                   </div>
                 )}
-                {subject.works.length === 0 && subject.files.length === 0 && <p className="empty-message-small">Нет работ и файлов</p>}
+                {subject.works.length === 0 && subject.files.length === 0 && (
+                  <p className="empty-message-small">Нет работ и файлов</p>
+                )}
               </div>
             ))}
           </div>
-
-          {/* БРИГАДЫ: РАБОТЫ И ФАЙЛЫ */}
+          
+          {/* БРИГАДЫ */}
           <div className="files-section">
             <h3>Бригады</h3>
             {teams.length === 0 ? (
@@ -209,21 +211,21 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             ) : (
               teams.map(team => (
                 <div key={team.id} className="team-block">
-                  <h4>👥 {team.name}</h4>
-                  {/* Работы бригады */}
+                  <h4> {team.name}</h4>
+                  
                   {team.tasks.length > 0 && (
                     <div>
                       <div className="subcategory-title">Работы:</div>
                       {team.tasks.map(task => (
                         <div key={task.id} className="task-file-item">
-                          <span className="task-status">{getStatusEmoji(task.status)}</span>
+                          <span className="task-status" style={{ marginRight: '8px' }}>{getStatusEmoji(task.status)}</span>
                           <span className="task-name">{task.name}</span>
                           <span className="task-category"> | {task.category}</span>
                         </div>
                       ))}
                     </div>
                   )}
-                  {/* Файлы бригады */}
+                  
                   {team.files.length > 0 && (
                     <div>
                       <div className="subcategory-title">Файлы:</div>
@@ -240,7 +242,10 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                       ))}
                     </div>
                   )}
-                  {team.tasks.length === 0 && team.files.length === 0 && <p className="empty-message-small">Нет работ и файлов</p>}
+                  
+                  {team.tasks.length === 0 && team.files.length === 0 && (
+                    <p className="empty-message-small">Нет работ и файлов</p>
+                  )}
                 </div>
               ))
             )}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import LegendStatus from '../components/LegendStatus';
 
 const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
@@ -42,6 +43,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   const [newTaskCategory, setNewTaskCategory] = useState('Лабораторная работа');
   const [notification, setNotification] = useState<{ show: boolean; message: string; type: string }>({ show: false, message: '', type: '' });
   const [uploading, setUploading] = useState(false);
+  const [legendExpanded, setLegendExpanded] = useState(false);
 
   const getStatusInfo = (status: string) => {
     switch (status) {
@@ -203,14 +205,17 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   };
 
   const getStatusButtons = (task: TeamTask) => {
-    const current = task.status;
     return (
       <div className="task-status-buttons">
-        <button className={`status-btn not-done-btn ${current === 'not_done' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'not_done')}>🔴</button>
-        <button className={`status-btn not-submitted-btn ${current === 'not_submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'not_submitted')}>🟡</button>
-        <button className={`status-btn submitted-btn ${current === 'submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'submitted')}>🟢</button>
+        <button className={`status-btn not-done-btn ${task.status === 'not_done' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'not_done')}>🔴</button>
+        <button className={`status-btn not-submitted-btn ${task.status === 'not_submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'not_submitted')}>🟡</button>
+        <button className={`status-btn submitted-btn ${task.status === 'submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(task.id, 'submitted')}>🟢</button>
       </div>
     );
+  };
+
+  const handleLegendToggle = (expanded: boolean) => {
+    setLegendExpanded(expanded);
   };
 
   if (loading) return <div className="loading">Загрузка...</div>;
@@ -218,19 +223,28 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   return (
     <>
       <main>
-        <div className="card">
-          <h2>{teamName}</h2>
+        <div className={`card team-page-card ${legendExpanded ? 'legend-expanded' : ''}`}>
+          <div style={{ position: 'relative', textAlign: 'center', marginBottom: '20px' }}>
+            <h2 style={{ margin: 0, display: 'inline-block' }}>{teamName}</h2>
+            <div style={{ position: 'absolute', right: 0, top: 0 }}>
+              <LegendStatus position="top-right" onToggle={handleLegendToggle} />
+            </div>
+          </div>
+          
           {notification.show && <div className={`notification ${notification.type}`}>{notification.type === 'success' ? '✓' : '✗'} {notification.message}</div>}
+          
           <div className="team-tabs">
             <button className={`tab-btn ${activeTab === 'members' ? 'active' : ''}`} onClick={() => setActiveTab('members')}>Участники ({members.length})</button>
             <button className={`tab-btn ${activeTab === 'tasks' ? 'active' : ''}`} onClick={() => setActiveTab('tasks')}>Работы ({tasks.length})</button>
             <button className={`tab-btn ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>Файлы ({files.length})</button>
           </div>
+          
           {activeTab === 'members' && (
             <div className="members-list">
               {members.map(m => <div key={m.id} className="member-item">@{m.username || m.telegram_id}</div>)}
             </div>
           )}
+          
           {activeTab === 'tasks' && (
             <div className="team-tasks-list">
               {!showAddTaskForm && <button className="add-task-btn" onClick={() => setShowAddTaskForm(true)}>Добавить работу</button>}
@@ -259,6 +273,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
               })}
             </div>
           )}
+          
           {activeTab === 'files' && (
             <div className="team-files-list">
               <div className="upload-section"><label className={`upload-btn ${uploading ? 'uploading' : ''}`}>{uploading ? 'Загрузка...' : 'Загрузить файл'}<input type="file" onChange={handleFileUpload} disabled={uploading} style={{ display: 'none' }} /></label></div>
@@ -270,6 +285,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
               ))}
             </div>
           )}
+          
           <div className="team-danger-zone"><button className="leave-btn" onClick={handleLeaveTeam}>Покинуть бригаду</button></div>
         </div>
       </main>

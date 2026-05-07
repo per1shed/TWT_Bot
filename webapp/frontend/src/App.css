@@ -249,7 +249,7 @@ main {
   text-align: center;
   letter-spacing: 0.5px;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .main-menu-btn::before {
@@ -801,7 +801,7 @@ button:hover {
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   min-width: 120px;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .nav-btn:hover {
@@ -919,7 +919,7 @@ button:hover {
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   text-align: left;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .team-card-btn:hover {
@@ -1143,7 +1143,7 @@ button:hover {
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   text-align: left;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .team-card-btn:hover {
@@ -1625,7 +1625,7 @@ button:hover {
   text-align: center;
   letter-spacing: 0.5px;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .main-menu-btn:hover {
@@ -2417,6 +2417,2053 @@ body.compact-mode h2 {
   
   .stat-label {
     font-size: 10px;
+  }
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+.legend-status.bottom-right {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+}
+
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 30px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+.legend-colors {
+  display: flex;
+  gap: 6px;
+}
+
+.legend-icon {
+  font-size: 18px;
+  transition: transform 0.2s ease;
+}
+
+.legend-btn:hover .legend-icon {
+  transform: scale(1.1);
+}
+
+/* Попап с подсказкой */
+.legend-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 12px;
+  background: linear-gradient(135deg, #0d2b3e 0%, #0a1929 100%);
+  border-radius: 16px;
+  padding: 16px;
+  min-width: 240px;
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+  z-index: 100;
+  animation: fadeInScale 0.2s ease-out;
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.legend-popup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(33, 150, 243, 0.2);
+}
+
+.legend-popup-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #90caf9;
+}
+
+.legend-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+}
+
+.legend-close:hover {
+  background: rgba(239, 83, 80, 0.2);
+  color: #ef5350;
+}
+
+.legend-items {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.legend-color {
+  font-size: 20px;
+  min-width: 32px;
+  text-align: center;
+}
+
+.legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legend-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.legend-desc {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-popup {
+    position: fixed;
+    top: auto;
+    bottom: 80px;
+    right: 16px;
+    left: 16px;
+    min-width: auto;
+    max-width: calc(100% - 32px);
+  }
+  
+  .legend-icon {
+    font-size: 22px;
+  }
+  
+  .legend-btn {
+    padding: 6px 10px;
+  }
+}
+
+/* Анимация для кружков */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* Центрирование заголовка с кнопкой справа */
+.card > div:first-child {
+  position: relative;
+  justify-content: center !important;
+}
+
+.card > div:first-child h2 {
+  text-align: center;
+}
+
+/* Стили для подзаголовков в файлах */
+.subcategory-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #64b5f6;
+  margin: 12px 0 8px 0;
+  padding-left: 8px;
+  border-left: 2px solid #64b5f6;
+}
+
+/* Отступы для блоков */
+.team-block {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  border-left: 3px solid #4caf50;
+}
+
+.team-block h4 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #81c784;
+  margin-bottom: 12px;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ (УМЕНЬШЕННЫЙ) ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+.legend-status.bottom-right {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+}
+
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+.legend-colors {
+  display: flex;
+  gap: 3px;
+}
+
+.legend-icon {
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.legend-btn:hover .legend-icon {
+  transform: scale(1.1);
+}
+
+/* Попап с подсказкой (оставляем прежним) */
+.legend-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #0d2b3e 0%, #0a1929 100%);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 200px;
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+  z-index: 100;
+  animation: fadeInScale 0.2s ease-out;
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.legend-popup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(33, 150, 243, 0.2);
+}
+
+.legend-popup-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #90caf9;
+}
+
+.legend-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+.legend-close:hover {
+  background: rgba(239, 83, 80, 0.2);
+  color: #ef5350;
+}
+
+.legend-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+}
+
+.legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legend-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.legend-desc {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-popup {
+    position: fixed;
+    top: auto;
+    bottom: 80px;
+    right: 16px;
+    left: 16px;
+    min-width: auto;
+    max-width: calc(100% - 32px);
+  }
+  
+  .legend-icon {
+    font-size: 14px;
+  }
+  
+  .legend-btn {
+    padding: 3px 6px;
+  }
+}
+
+/* Анимация для кружков (при первых трёх загрузках) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ (УМЕНЬШЕННЫЙ) ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+.legend-status.bottom-right {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+}
+
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+.legend-colors {
+  display: flex;
+  gap: 3px;
+}
+
+.legend-icon {
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.legend-btn:hover .legend-icon {
+  transform: scale(1.1);
+}
+
+/* Попап с подсказкой (оставляем прежним) */
+.legend-popup {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #0d2b3e 0%, #0a1929 100%);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 200px;
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+  z-index: 100;
+  animation: fadeInScale 0.2s ease-out;
+}
+
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.legend-popup-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(33, 150, 243, 0.2);
+}
+
+.legend-popup-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #90caf9;
+}
+
+.legend-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+}
+
+.legend-close:hover {
+  background: rgba(239, 83, 80, 0.2);
+  color: #ef5350;
+}
+
+.legend-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+}
+
+.legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legend-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.legend-desc {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-popup {
+    position: fixed;
+    top: auto;
+    bottom: 80px;
+    right: 16px;
+    left: 16px;
+    min-width: auto;
+    max-width: calc(100% - 32px);
+  }
+  
+  .legend-icon {
+    font-size: 14px;
+  }
+  
+  .legend-btn {
+    padding: 3px 6px;
+  }
+}
+
+/* Анимация для кружков (при первых трёх загрузках) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ (С АНИМАЦИЕЙ) ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+.legend-status.bottom-right {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+}
+
+/* Кнопка в обычном состоянии (горизонтально) */
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+/* Кнопка в раскрытом состоянии (вертикально) */
+.legend-status.expanded .legend-btn {
+  border-radius: 12px;
+  padding: 6px 8px;
+  background: rgba(33, 150, 243, 0.15);
+}
+
+.legend-colors {
+  display: flex;
+  gap: 3px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Вертикальное расположение кружков */
+.legend-status.expanded .legend-colors {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.legend-icon {
+  font-size: 12px;
+  transition: all 0.2s ease;
+  display: inline-block;
+}
+
+/* Анимация кружков при раскрытии */
+.legend-status.expanded .legend-icon {
+  animation: iconPop 0.3s ease-out backwards;
+}
+
+.legend-status.expanded .legend-icon:nth-child(1) {
+  animation-delay: 0.05s;
+}
+.legend-status.expanded .legend-icon:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.legend-status.expanded .legend-icon:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+@keyframes iconPop {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  80% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Контейнер с текстами статусов */
+.legend-items-container {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: linear-gradient(135deg, #0d2b3e 0%, #0a1929 100%);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 200px;
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+  z-index: 100;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px);
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Показываем контейнер при раскрытии */
+.legend-status.expanded .legend-items-container {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+/* Элементы списка статусов */
+.legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  opacity: 0;
+  transform: translateX(-10px);
+  transition: all 0.25s ease-out;
+}
+
+.legend-status.expanded .legend-item {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+}
+
+.legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legend-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.legend-desc {
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-items-container {
+    position: fixed;
+    top: auto;
+    bottom: 80px;
+    right: 16px;
+    left: 16px;
+    min-width: auto;
+    max-width: calc(100% - 32px);
+  }
+  
+  .legend-icon {
+    font-size: 14px;
+  }
+  
+  .legend-btn {
+    padding: 3px 6px;
+  }
+}
+
+/* Пульсация для привлечения внимания (первые 3 раза) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ (ТЕКСТ ВНУТРИ) ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+.legend-status.bottom-right {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+}
+
+/* Кнопка в обычном состоянии */
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow: visible;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+/* Контейнер для элементов статусов */
+.legend-items {
+  display: flex;
+  gap: 3px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Вертикальное расположение при раскрытии */
+.legend-status.expanded .legend-items {
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Каждый элемент статуса */
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  width: 0;
+  overflow: visible;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  white-space: nowrap;
+}
+
+/* При раскрытии показываем элементы */
+.legend-status.expanded .legend-item {
+  opacity: 1;
+  width: auto;
+}
+
+/* Анимация появления каждого элемента */
+.legend-status.expanded .legend-item {
+  animation: slideInRight 0.25s ease-out backwards;
+}
+
+.legend-status.expanded .legend-item:nth-child(1) {
+  animation-delay: 0.05s;
+}
+.legend-status.expanded .legend-item:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.legend-status.expanded .legend-item:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Кружок */
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+  transition: transform 0.2s ease;
+}
+
+/* Анимация кружков при раскрытии */
+.legend-status.expanded .legend-color {
+  animation: bounceIn 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55) backwards;
+}
+
+.legend-status.expanded .legend-color:nth-child(1) {
+  animation-delay: 0.05s;
+}
+.legend-status.expanded .legend-color:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.legend-status.expanded .legend-color:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+@keyframes bounceIn {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Текстовая часть */
+.legend-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.legend-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  line-height: 1.2;
+}
+
+.legend-desc {
+  font-size: 9px;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+
+/* Кнопка в раскрытом состоянии */
+.legend-status.expanded .legend-btn {
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(33, 150, 243, 0.15);
+  min-width: 160px;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-status.expanded .legend-btn {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    left: auto;
+    max-width: calc(100% - 40px);
+    z-index: 1000;
+  }
+  
+  .legend-color {
+    font-size: 16px;
+    min-width: 28px;
+  }
+  
+  .legend-label {
+    font-size: 12px;
+  }
+  
+  .legend-desc {
+    font-size: 10px;
+  }
+}
+
+/* Пульсация для привлечения внимания (первые 3 раза) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+/* Кнопка в обычном состоянии (горизонтально) */
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+/* Контейнер с элементами */
+.legend-items {
+  display: flex;
+  gap: 6px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* При раскрытии меняем направление на вертикальное */
+.legend-status.expanded .legend-items {
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Кнопка в раскрытом состоянии (вертикально) */
+.legend-status.expanded .legend-btn {
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(33, 150, 243, 0.15);
+  min-width: 140px;
+}
+
+/* Каждый элемент статуса */
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  width: 0;
+  overflow: visible;
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  white-space: nowrap;
+}
+
+/* При раскрытии показываем элементы */
+.legend-status.expanded .legend-item {
+  opacity: 1;
+  width: auto;
+}
+
+/* Кружок */
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+  transition: transform 0.2s ease;
+}
+
+/* Текст статуса */
+.legend-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #e2e8f0;
+  opacity: 0;
+  transform: translateX(-5px);
+  transition: all 0.2s ease;
+}
+
+/* При раскрытии показываем текст с анимацией */
+.legend-status.expanded .legend-label {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Задержки для каждого элемента */
+.legend-status.expanded .legend-item:nth-child(1) .legend-label {
+  transition-delay: 0.05s;
+}
+.legend-status.expanded .legend-item:nth-child(2) .legend-label {
+  transition-delay: 0.1s;
+}
+.legend-status.expanded .legend-item:nth-child(3) .legend-label {
+  transition-delay: 0.15s;
+}
+
+/* Анимация кружков при раскрытии */
+.legend-status.expanded .legend-color {
+  animation: bounceIn 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55) backwards;
+}
+
+.legend-status.expanded .legend-color:nth-child(1) {
+  animation-delay: 0.05s;
+}
+.legend-status.expanded .legend-color:nth-child(2) {
+  animation-delay: 0.1s;
+}
+.legend-status.expanded .legend-color:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+@keyframes bounceIn {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-color {
+    font-size: 16px;
+    min-width: 28px;
+  }
+  
+  .legend-label {
+    font-size: 12px;
+  }
+  
+  .legend-status.expanded .legend-btn {
+    min-width: 150px;
+  }
+}
+
+/* Пульсация для привлечения внимания (первые 3 раза) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== КОМПОНЕНТ ПОДСКАЗКИ СТАТУСОВ ========== */
+
+.legend-status {
+  position: relative;
+  display: inline-block;
+}
+
+.legend-status.top-right {
+  float: right;
+  margin-left: 15px;
+}
+
+/* Кнопка в обычном состоянии (горизонтально) */
+.legend-btn {
+  background: rgba(33, 150, 243, 0.1);
+  border: 1px solid rgba(33, 150, 243, 0.3);
+  border-radius: 20px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.legend-btn:hover {
+  background: rgba(33, 150, 243, 0.2);
+  border-color: #2196f3;
+  transform: scale(1.02);
+}
+
+/* Иконки в сжатом состоянии */
+.legend-icons {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.legend-icon {
+  font-size: 14px;
+  transition: all 0.2s ease;
+  display: inline-block;
+}
+
+.legend-btn:hover .legend-icon {
+  transform: scale(1.1);
+}
+
+/* Контейнер с элементами в раскрытом состоянии */
+.legend-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Кнопка в раскрытом состоянии (вертикально) */
+.legend-status.expanded .legend-btn {
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(33, 150, 243, 0.15);
+  min-width: 130px;
+}
+
+/* Каждый элемент статуса */
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+  animation: slideInRight 0.25s ease-out forwards;
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Кружок в раскрытом состоянии */
+.legend-color {
+  font-size: 14px;
+  min-width: 24px;
+  text-align: center;
+  animation: bounceIn 0.3s cubic-bezier(0.68, -0.55, 0.265, 1.55) backwards;
+}
+
+.legend-item:nth-child(1) .legend-color {
+  animation-delay: 0.05s;
+}
+.legend-item:nth-child(2) .legend-color {
+  animation-delay: 0.1s;
+}
+.legend-item:nth-child(3) .legend-color {
+  animation-delay: 0.15s;
+}
+
+@keyframes bounceIn {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Текст статуса */
+.legend-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+/* Адаптивность для мобильных */
+@media (max-width: 768px) {
+  .legend-icon {
+    font-size: 16px;
+  }
+  
+  .legend-color {
+    font-size: 16px;
+    min-width: 28px;
+  }
+  
+  .legend-label {
+    font-size: 12px;
+  }
+  
+  .legend-status.expanded .legend-btn {
+    min-width: 140px;
+  }
+}
+
+/* Пульсация для привлечения внимания (первые 3 раза) */
+@keyframes pulseLegend {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.legend-btn {
+  animation: pulseLegend 2s ease-in-out 3;
+}
+
+.legend-btn:hover {
+  animation: none;
+}
+
+
+/* ========== СПЕЦИАЛЬНЫЕ СТИЛИ ДЛЯ СТРАНИЦЫ ФАЙЛЫ И РАБОТЫ ========== */
+
+.files-page-card {
+  overflow: visible !important;
+}
+
+.files-header {
+  position: relative;
+  margin-bottom: 20px;
+  min-height: 100px;
+}
+
+.files-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* Увеличиваем отступы для карточки */
+.files-page-card {
+  padding-bottom: 30px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .files-header {
+    min-height: 120px;
+  }
+  
+  .files-header h2 {
+    font-size: 18px;
+  }
+}
+
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ ФАЙЛОВ И РАБОТ ========== */
+
+.files-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.files-page-card.legend-expanded {
+  min-height: 280px;
+}
+
+.files-header {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.files-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .files-page-card.legend-expanded {
+    min-height: 320px;
+  }
+}
+
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ ПРЕДМЕТОВ ========== */
+
+.works-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.works-page-card.legend-expanded {
+  min-height: 180px;
+}
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ ФАЙЛОВ И РАБОТ ========== */
+
+.files-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.files-page-card.legend-expanded {
+  min-height: 160px;
+}
+
+.files-header {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.files-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* Убираем лишние отступы, чтобы зазор был минимальным */
+.works-page-card.legend-expanded .card,
+.files-page-card.legend-expanded .card {
+  padding-bottom: 10px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .works-page-card.legend-expanded {
+    min-height: 220px;
+  }
+  
+  .files-page-card.legend-expanded {
+    min-height: 200px;
+  }
+}
+
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ ПРЕДМЕТОВ ========== */
+
+.works-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.works-page-card.legend-expanded {
+  min-height: 160px;
+}
+
+.works-header {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.works-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ ФАЙЛОВ И РАБОТ ========== */
+
+.files-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.files-page-card.legend-expanded {
+  min-height: 160px;
+}
+
+.files-header {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.files-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* Убираем лишние отступы, чтобы зазор был минимальным */
+.works-page-card.legend-expanded .card,
+.files-page-card.legend-expanded .card {
+  padding-bottom: 10px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .works-page-card.legend-expanded {
+    min-height: 200px;
+  }
+  
+  .files-page-card.legend-expanded {
+    min-height: 200px;
+  }
+}
+
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ БРИГАД ========== */
+
+.team-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.team-page-card.legend-expanded {
+  min-height: 160px;
+}
+
+.team-header {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+.team-header h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .team-page-card.legend-expanded {
+    min-height: 200px;
+  }
+}
+
+
+/* ========== ДИНАМИЧЕСКОЕ РАСШИРЕНИЕ ДЛЯ БРИГАД ========== */
+
+.team-page-card {
+  transition: min-height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: visible !important;
+}
+
+.team-page-card.legend-expanded {
+  min-height: 160px;
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .team-page-card.legend-expanded {
+    min-height: 200px;
+  }
+}
+
+
+/* ========== СТИЛИ ДЛЯ ПРЕДМЕТОВ ========== */
+
+.subject-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 4px solid #2196f3;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+.subject-info {
+  flex: 1;
+  cursor: pointer;
+  min-width: 150px;
+}
+
+.subject-info h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0;
+}
+
+.subject-buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tasks-badge {
+  background: rgba(33, 150, 243, 0.15);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #90caf9;
+  white-space: nowrap;
+}
+
+.delete-subject-btn {
+  background: rgba(244, 67, 54, 0.2);
+  border: 1px solid #ef5350;
+  color: #ef5350;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.delete-subject-btn:hover {
+  background: rgba(244, 67, 54, 0.4);
+  transform: scale(1.02);
+}
+
+.delete-subject-btn:active {
+  transform: scale(0.98);
+}
+
+.delete-subject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.subject-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(6px);
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .subject-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  
+  .subject-info {
+    width: 100%;
+  }
+  
+  .subject-info h3 {
+    font-size: 16px;
+  }
+  
+  .subject-buttons {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  
+  .tasks-badge {
+    font-size: 12px;
+    padding: 4px 12px;
+  }
+  
+  .delete-subject-btn {
+    padding: 4px 12px;
+    font-size: 12px;
+  }
+}
+
+
+/* ========== СТИЛИ ДЛЯ ПРЕДМЕТОВ (ЦЕНТРИРОВАНИЕ) ========== */
+
+.subject-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 4px solid #2196f3;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+.subject-info {
+  flex: 1;
+  cursor: pointer;
+  text-align: center;
+}
+
+.subject-info h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0;
+  text-align: center;
+}
+
+.delete-subject-btn {
+  background: rgba(244, 67, 54, 0.2);
+  border: 1px solid #ef5350;
+  color: #ef5350;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.delete-subject-btn:hover {
+  background: rgba(244, 67, 54, 0.4);
+  transform: scale(1.02);
+}
+
+.delete-subject-btn:active {
+  transform: scale(0.98);
+}
+
+.delete-subject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.subject-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(6px);
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .subject-item {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
+  }
+  
+  .subject-info {
+    width: 100%;
+  }
+  
+  .subject-info h3 {
+    font-size: 16px;
+  }
+  
+  .delete-subject-btn {
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+}
+
+
+/* ========== СТИЛИ ДЛЯ ПРЕДМЕТОВ (ЦЕНТРИРОВАНИЕ) ========== */
+
+.subject-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 4px solid #2196f3;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+.subject-info {
+  flex: 1;
+  cursor: pointer;
+  text-align: center;
+}
+
+.subject-info h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0;
+  text-align: center;
+}
+
+.delete-subject-btn {
+  background: rgba(244, 67, 54, 0.2);
+  border: 1px solid #ef5350;
+  color: #ef5350;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.delete-subject-btn:hover {
+  background: rgba(244, 67, 54, 0.4);
+  transform: scale(1.02);
+}
+
+.delete-subject-btn:active {
+  transform: scale(0.98);
+}
+
+.delete-subject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.subject-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(6px);
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .subject-item {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
+  }
+  
+  .subject-info {
+    width: 100%;
+  }
+  
+  .subject-info h3 {
+    font-size: 16px;
+  }
+  
+  .delete-subject-btn {
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+}
+
+
+/* ========== СТИЛИ ДЛЯ ПРЕДМЕТОВ ========== */
+
+.subject-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 4px solid #2196f3;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+.subject-info {
+  flex: 1;
+  cursor: pointer;
+  text-align: center;
+}
+
+.subject-info h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0 0 8px 0;
+  text-align: center;
+}
+
+.tasks-count {
+  display: inline-block;
+  font-size: 13px;
+  color: #90caf9;
+  background: rgba(33, 150, 243, 0.15);
+  padding: 4px 12px;
+  border-radius: 20px;
+  text-align: center;
+}
+
+.delete-subject-btn {
+  background: rgba(244, 67, 54, 0.2);
+  border: 1px solid #ef5350;
+  color: #ef5350;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.delete-subject-btn:hover {
+  background: rgba(244, 67, 54, 0.4);
+  transform: scale(1.02);
+}
+
+.delete-subject-btn:active {
+  transform: scale(0.98);
+}
+
+.delete-subject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.subject-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(6px);
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .subject-item {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
+  }
+  
+  .subject-info {
+    width: 100%;
+  }
+  
+  .subject-info h3 {
+    font-size: 16px;
+  }
+  
+  .delete-subject-btn {
+    padding: 5px 12px;
+    font-size: 12px;
+  }
+}
+
+
+/* ========== СТИЛИ ДЛЯ ПРЕДМЕТОВ ========== */
+
+.subject-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 4px solid #2196f3;
+  gap: 15px;
+  flex-wrap: wrap;
+}
+
+.subject-info {
+  flex: 1;
+  cursor: pointer;
+}
+
+.subject-info h3 {
+  font-size: 18px;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin: 0;
+  text-align: left;
+}
+
+.subject-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tasks-count-badge {
+  background: rgba(33, 150, 243, 0.15);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #90caf9;
+  white-space: nowrap;
+}
+
+.delete-subject-btn {
+  background: rgba(244, 67, 54, 0.2);
+  border: 1px solid #ef5350;
+  color: #ef5350;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.delete-subject-btn:hover {
+  background: rgba(244, 67, 54, 0.4);
+  transform: scale(1.02);
+}
+
+.delete-subject-btn:active {
+  transform: scale(0.98);
+}
+
+.delete-subject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.subject-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(6px);
+}
+
+/* Адаптивность */
+@media (max-width: 768px) {
+  .subject-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  
+  .subject-info h3 {
+    text-align: center;
+  }
+  
+  .subject-actions {
+    justify-content: center;
+  }
+  
+  .tasks-count-badge {
+    font-size: 12px;
+    padding: 4px 12px;
+  }
+  
+  .delete-subject-btn {
+    padding: 4px 12px;
+    font-size: 12px;
   }
 }
 

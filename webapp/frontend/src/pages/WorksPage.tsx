@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
+import LegendStatus from '../components/LegendStatus';
 
 const API_URL = 'http://localhost:8001/api';
 const TELEGRAM_ID = 5007535736;
@@ -36,6 +37,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   const [newTaskCategory, setNewTaskCategory] = useState('Лабораторная работа');
   const [notification, setNotification] = useState<{ show: boolean; message: string; type: string }>({ show: false, message: '', type: '' });
   const [uploading, setUploading] = useState(false);
+  const [legendExpanded, setLegendExpanded] = useState(false);
 
   const getStatusInfo = (status: string) => {
     switch (status) {
@@ -191,17 +193,17 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   };
 
   const getStatusButtons = (work: Work) => {
-    const current = work.status;
     return (
-      <div className="task-status-buttons">
-        <button className={`status-btn not-done-btn ${current === 'not_done' ? 'active' : ''}`}
-                onClick={() => handleStatusChange(work.id, 'not_done')} title="Не выполнена">🔴</button>
-        <button className={`status-btn not-submitted-btn ${current === 'not_submitted' ? 'active' : ''}`}
-                onClick={() => handleStatusChange(work.id, 'not_submitted')} title="Не сдана">🟡</button>
-        <button className={`status-btn submitted-btn ${current === 'submitted' ? 'active' : ''}`}
-                onClick={() => handleStatusChange(work.id, 'submitted')} title="Сдана">🟢</button>
+      <div className="task-status-buttons" style={{ justifyContent: 'flex-start' }}>
+        <button className={`status-btn not-done-btn ${work.status === 'not_done' ? 'active' : ''}`} onClick={() => handleStatusChange(work.id, 'not_done')}>🔴</button>
+        <button className={`status-btn not-submitted-btn ${work.status === 'not_submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(work.id, 'not_submitted')}>🟡</button>
+        <button className={`status-btn submitted-btn ${work.status === 'submitted' ? 'active' : ''}`} onClick={() => handleStatusChange(work.id, 'submitted')}>🟢</button>
       </div>
     );
+  };
+
+  const handleLegendToggle = (expanded: boolean) => {
+    setLegendExpanded(expanded);
   };
 
   if (loading) return <div className="loading">Загрузка...</div>;
@@ -209,13 +211,21 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   return (
     <>
       <main>
-        <div className="card">
-          <h2>{subjectName}</h2>
+        <div className={`card works-page-card ${legendExpanded ? 'legend-expanded' : ''}`}>
+          <div style={{ position: 'relative', textAlign: 'center', marginBottom: '20px' }}>
+            <h2 style={{ margin: 0, textAlign: 'center' }}>{subjectName}</h2>
+            <div style={{ position: 'absolute', right: 0, top: 0 }}>
+              <LegendStatus position="top-right" onToggle={handleLegendToggle} />
+            </div>
+          </div>
+          
           {notification.show && <div className={`notification ${notification.type}`}>{notification.type === 'success' ? '✓' : '✗'} {notification.message}</div>}
+          
           <div className="subject-tabs">
             <button className={`tab-btn ${activeTab === 'tasks' ? 'active' : ''}`} onClick={() => setActiveTab('tasks')}>Работы ({works.length})</button>
             <button className={`tab-btn ${activeTab === 'files' ? 'active' : ''}`} onClick={() => { setActiveTab('files'); loadFilesOnly(); }}>Файлы ({files.length})</button>
           </div>
+          
           {activeTab === 'tasks' && (
             <div className="tasks-section">
               {!showAddTaskForm ? (
@@ -239,11 +249,17 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
                     const info = getStatusInfo(work.status);
                     return (
                       <div key={work.id} className="task-card">
-                        <div className="task-header">
-                          <h3>{work.name}</h3>
-                          <span className="task-status-badge" style={{ backgroundColor: `${info.color}20`, color: info.color }}>{info.emoji} {info.label}</span>
+                        <div className="task-header" style={{ justifyContent: 'center', position: 'relative' }}>
+                          <h3 style={{ textAlign: 'center', margin: 0 }}>{work.name}</h3>
+                          <span className="task-status-badge" style={{ 
+                            position: 'absolute', 
+                            right: 0, 
+                            top: 0,
+                            backgroundColor: `${info.color}20`, 
+                            color: info.color 
+                          }}>{info.emoji} {info.label}</span>
                         </div>
-                        <div className="task-category-badge">{work.category}</div>
+                        <div className="task-category-badge" style={{ textAlign: 'center', display: 'block' }}>{work.category}</div>
                         {getStatusButtons(work)}
                       </div>
                     );
@@ -252,13 +268,11 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
               )}
             </div>
           )}
+          
           {activeTab === 'files' && (
             <div className="subject-files-list">
               <div className="upload-section">
-                <label className={`upload-btn ${uploading ? 'uploading' : ''}`}>
-                  {uploading ? 'Загрузка...' : 'Загрузить файл'}
-                  <input type="file" onChange={handleFileUpload} disabled={uploading} style={{ display: 'none' }} />
-                </label>
+                <label className={`upload-btn ${uploading ? 'uploading' : ''}`}>{uploading ? 'Загрузка...' : 'Загрузить файл'}<input type="file" onChange={handleFileUpload} disabled={uploading} style={{ display: 'none' }} /></label>
               </div>
               {files.length === 0 ? <p>Нет файлов</p> : files.map(file => (
                 <div key={file.id} className="subject-file-item">

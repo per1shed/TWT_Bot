@@ -7,7 +7,13 @@ const TELEGRAM_ID = 5007535736;
 interface Subject {
   id: number;
   name: string;
-  tasks_count: number;
+  tasks_count?: number;
+  task_count?: number;
+}
+
+interface UserTask {
+  id: number;
+  subject_name: string;
 }
 
 interface SubjectsPageProps {
@@ -34,9 +40,35 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
 
   const loadSubjects = async () => {
     try {
-      const response = await fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`);
-      const data = await response.json();
-      setSubjects(data.subjects || []);
+      const [subjectsRes, tasksRes] = await Promise.all([
+        fetch(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
+        fetch(`${API_URL}/users/${TELEGRAM_ID}/tasks`)
+      ]);
+
+      const subjectsData = await subjectsRes.json();
+      const tasksData = await tasksRes.json();
+
+      const tasksBySubjectName = (tasksData.tasks || []).reduce((acc: Record<string, number>, task: UserTask) => {
+        const key = (task.subject_name || '').trim().toLowerCase();
+        acc[key] = (acc[key] || 0) + 1;
+        return acc;
+      }, {});
+
+      const subjectsWithCounters = (subjectsData.subjects || []).map((subject: Subject) => {
+        const apiCount = subject.tasks_count ?? subject.task_count;
+        if (typeof apiCount === 'number') {
+          return { ...subject, tasks_count: apiCount };
+        }
+
+        const fallbackKey = (subject.name || '').trim().toLowerCase();
+        return {
+          ...subject,
+          tasks_count: tasksBySubjectName[fallbackKey] || 0
+        };
+      });
+
+      console.log('Загружены предметы:', subjectsWithCounters);
+      setSubjects(subjectsWithCounters);
     } catch (error) {
       console.error('Error loading subjects:', error);
       showNotification('Ошибка загрузки предметов', 'error');
@@ -95,6 +127,13 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     }
   };
 
+  const getTasksWord = (count: number) => {
+    if (count === 0) return 'работ';
+    if (count === 1) return 'работа';
+    if (count >= 2 && count <= 4) return 'работы';
+    return 'работ';
+  };
+
   if (loading) return <div className="loading">Загрузка предметов...</div>;
 
   return (
@@ -113,24 +152,31 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
             <p>Нет предметов. Добавьте первый предмет!</p>
           ) : (
             <div className="subject-list">
-              {subjects.map(subject => (
-                <div key={subject.id} className="subject-item">
-                  <div className="subject-info" onClick={() => onNavigate('subject-detail', subject.id, subject.name)}>
-                    <h3>{subject.name}</h3>
-                    <span className="tasks-count">{subject.tasks_count} работ</span>
+              {subjects.map(subject => {
+                const taskCount = subject.tasks_count ?? subject.task_count ?? 0;
+                return (
+                  <div key={subject.id} className="subject-item">
+                    <div className="subject-info" onClick={() => onNavigate('subject-detail', subject.id, subject.name)}>
+                      <h3>{subject.name}</h3>
+                    </div>
+                    <div className="subject-actions">
+                      <span className="tasks-count-badge">
+                        {taskCount} {getTasksWord(taskCount)}
+                      </span>
+                      <button 
+                        className="delete-subject-btn" 
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteSubject(subject.id, subject.name);
+                        }}
+                        disabled={deletingId === subject.id}
+                      >
+                        {deletingId === subject.id ? '...' : 'Удалить'}
+                      </button>
+                    </div>
                   </div>
-                  <button 
-                    className="delete-subject-btn" 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteSubject(subject.id, subject.name);
-                    }}
-                    disabled={deletingId === subject.id}
-                  >
-                    {deletingId === subject.id ? '...' : 'Удалить'}
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           
