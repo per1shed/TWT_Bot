@@ -127,7 +127,7 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     <>
       <main>
         <div className="card">
-          <h2>Мои предметы</h2>
+          <h2>Предметы</h2>
           
           {notification.show && (
             <div className={`notification ${notification.type}`}>
@@ -168,7 +168,7 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
           )}
           
           {!showForm ? (
-            <button className="add-subject-btn" onClick={() => setShowForm(true)}>Добавить предмет</button>
+            <button className="add-subject-btn" onClick={() => setShowForm(true)}>Добавить новый предмет</button>
           ) : (
             <div className="add-subject-form">
               <input

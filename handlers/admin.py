@@ -142,7 +142,7 @@ async def show_users_page(message: types.Message, page: int):
         status_text = "ЗАБЛОКИРОВАН" if user.is_blocked else "активен"
         username = f"@{user.username}" if user.username else f"ID: {user.telegram_id}"
         tasks_count = session.query(Task).filter_by(user_id=user.id).count()
-        text += f"{i}. {status_emoji} {username}\n   📝 Задач: {tasks_count} | {status_text}\n"
+        text += f"{i}. {status_emoji} {username}\n   📝 Работ: {tasks_count} | {status_text}\n"
     
     session.close()
     await message.edit_text(text, reply_markup=get_admin_users_keyboard(users, page, total_pages))
@@ -196,7 +196,7 @@ async def user_actions_menu(callback: types.CallbackQuery):
         f"👤 ПОЛЬЗОВАТЕЛЬ: {status_emoji} {username}\n\n"
         f"📊 Статус: {status_text}\n"
         f"🆔 ID: {user.telegram_id}\n"
-        f"📝 Задач: {len(user.tasks)}\n"
+        f"📝 Работ: {len(user.tasks)}\n"
         f"👥 Бригад: {len(user.teams)}\n\n"
         f"Что хотите сделать?",
         reply_markup=keyboard
@@ -280,8 +280,8 @@ async def admin_stats(callback: types.CallbackQuery):
     text += f"🔴 Заблокировано: {blocked_users}\n"
     text += f"🟢 Активных: {total_users - blocked_users}\n"
     text += f"📚 Предметов: {total_subjects}\n"
-    text += f"📝 Индивидуальных задач: {total_tasks}\n"
-    text += f"👥 Командных задач: {total_team_tasks}\n"
+    text += f"📝 Индивидуальных работ: {total_tasks}\n"
+    text += f"👥 Командных работ: {total_team_tasks}\n"
     text += f"🏢 Бригад: {total_teams}"
     
     await callback.message.edit_text(

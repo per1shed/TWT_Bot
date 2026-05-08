@@ -38,14 +38,14 @@ def get_team_files_keyboard(team_id: int, page: int = 0, total_pages: int = 1, f
         if nav_buttons:
             buttons.append(nav_buttons)
     buttons.append([InlineKeyboardButton(text="📎 Загрузить файл", callback_data=f"team_upload_file_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data=f"team_select_{team_id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_file_view_keyboard(file_id: int, team_id: int):
     buttons = []
     buttons.append([InlineKeyboardButton(text="📥 Скачать файл", callback_data=f"team_download_file_{file_id}_{team_id}")])
     buttons.append([InlineKeyboardButton(text="🗑 Удалить файл", callback_data=f"team_delete_file_{team_id}_{file_id}")])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад к файлам", callback_data=f"team_files_{team_id}_0")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад к файлам", callback_data=f"team_files_{team_id}_0")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 @router.callback_query(lambda c: c.data.startswith("team_files_") and not c.data.startswith("team_files_page_"))
@@ -133,7 +133,7 @@ async def download_team_file(callback: types.CallbackQuery):
         
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📁 К списку файлов", callback_data=f"team_files_{team_id}_0")],
-            [InlineKeyboardButton(text="🏠 В главное меню", callback_data="back_to_main")]
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
         ])
         await callback.message.answer(
             "✅ Файл успешно отправлен!\n\nЧто хотите сделать дальше?",
@@ -211,7 +211,7 @@ async def cancel_team_upload(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "❌ Загрузка файла отменена!",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
+            [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
         ])
     )
     await callback.answer()
@@ -268,7 +268,7 @@ async def save_team_file(message: types.Message, state: FSMContext):
         f"🆔 ID: {file_id}\n\n"
         f"Найти его можно в списке файлов.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
+            [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
         ])
     )
     await state.clear()

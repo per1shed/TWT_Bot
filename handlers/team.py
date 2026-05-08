@@ -4,7 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Team, Subject, TeamTask
 from datetime import datetime
-from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_after_action_keyboard, get_team_tasks_keyboard, get_team_task_status_keyboard, get_team_actions_keyboard
+from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_after_action_keyboard, get_team_tasks_keyboard, get_team_task_status_keyboard, get_team_actions_keyboard, get_new_team_keyboard
 import secrets
 import string
 from bot import bot
@@ -34,6 +34,7 @@ STATUS_TEXT = {
     "not_submitted": "Не сдана",
     "submitted": "Сдана"
 }
+STATUS_HINT = "🔴 — не выполнена | 🟡 — не сдана | 🟢 — сдана"
 
 CATEGORY_EMOJI = {
     "Упражнение": "📝",
@@ -41,17 +42,33 @@ CATEGORY_EMOJI = {
 }
 
 PRESET_CATEGORIES = [
-    "📝 Упражнение",
-    "🔬 Лабораторная работа",
+    "Упражнение",
+    "Лабораторная работа",
     "➕ Своя категория"
 ]
 
-def get_category_keyboard():
+def get_category_keyboard(team_id: int | None = None):
     buttons = []
     for cat in PRESET_CATEGORIES:
         buttons.append([InlineKeyboardButton(text=cat, callback_data=f"team_cat_{cat}")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="my_teams")])
+    back_callback = f"team_select_{team_id}" if team_id else "my_teams"
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=back_callback)])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def build_team_overview_text(team: Team) -> str:
+    safe_team_name = escape_markdown(team.name)
+    members_lines = []
+    for i, member in enumerate(team.members, 1):
+        member_name = f"@{member.username}" if member.username else f"id{member.telegram_id}"
+        members_lines.append(f"{i}. {escape_markdown(member_name)}")
+    members_text = "\n".join(members_lines) if members_lines else "Нет участников"
+    return (
+        f"БРИГАДА: *{safe_team_name}*\n\n"
+        f"Участники:\n{members_text}\n\n"
+        f"Код приглашения:\n`{team.invite_code}`\n\n"
+        f"Выберите действие:"
+    )
 
 
 async def notify_team_members(team_id, message_text, exclude_user_id=None, send_menu=False):
@@ -66,7 +83,7 @@ async def notify_team_members(team_id, message_text, exclude_user_id=None, send_
                 if send_menu:
                     await bot.send_message(
                         member.telegram_id,
-                        f"👥 БРИГАДА: *{team.name}*\n\nВыберите действие:",
+                        build_team_overview_text(team),
                         parse_mode="Markdown",
                         reply_markup=get_team_actions_keyboard(team.id, team.name)
                     )
@@ -81,13 +98,9 @@ async def show_my_teams(callback: types.CallbackQuery, state: FSMContext):
     session = SessionLocal()
     user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
     if not user.teams:
-        text = "👥 У вас пока нет бригад.\n\nВы можете:\n• Создать новую бригаду\n• Вступить в существующую по коду"
+        text = "У вас пока нет бригад.\n\nВы можете:\n• Создать новую бригаду\n• Вступить в существующую по коду"
     else:
-        text = "👥 ВАШИ БРИГАДЫ:\n\n"
-        for team in user.teams:
-            members_count = len(team.members)
-            tasks_count = session.query(TeamTask).filter_by(team_id=team.id).count()
-            text += f"• {team.name}\n   👥 {members_count} участников | 📚 {tasks_count} задач\n\n"
+        text = "ВАШИ БРИГАДЫ:"
     await callback.message.edit_text(text, reply_markup=get_teams_keyboard(user.teams))
     await callback.answer()
     session.close()
@@ -99,9 +112,8 @@ async def select_team(callback: types.CallbackQuery):
     session = SessionLocal()
     team = session.query(Team).filter_by(id=team_id).first()
     if team:
-        safe_team_name = escape_markdown(team.name)
         await callback.message.edit_text(
-            f"👥 БРИГАДА: *{safe_team_name}*\n\nВыберите действие:",
+            build_team_overview_text(team),
             parse_mode="Markdown",
             reply_markup=get_team_actions_keyboard(team_id, team.name)
         )
@@ -111,7 +123,12 @@ async def select_team(callback: types.CallbackQuery):
 
 @router.callback_query(lambda c: c.data == "create_team")
 async def create_team_start(callback: types.CallbackQuery, state: FSMContext):
-    await callback.message.edit_text("📝 Введите название бригады:")
+    await callback.message.edit_text(
+        "Введите название бригады:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="new_team_menu")]
+        ])
+    )
     await state.set_state(TeamStates.waiting_for_team_name)
     await callback.answer()
 
@@ -124,6 +141,8 @@ async def create_team_name(message: types.Message, state: FSMContext):
         return
 
     session = SessionLocal()
+    team_id = None
+    invite_code = None
     try:
         user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
         if not user:
@@ -134,6 +153,7 @@ async def create_team_name(message: types.Message, state: FSMContext):
         team = Team(name=team_name, invite_code=invite_code, created_by=user.id)
         session.add(team)
         session.flush()
+        team_id = team.id
         user.teams.append(team)
         session.commit()
     except Exception as e:
@@ -150,7 +170,7 @@ async def create_team_name(message: types.Message, state: FSMContext):
         f"⚠️ Код чувствителен к регистру!\n\n"
         f"Что дальше?",
         parse_mode="Markdown",
-        reply_markup=get_after_action_keyboard(team.id)
+        reply_markup=get_after_action_keyboard(team_id)
     )
     await state.clear()
 
@@ -159,7 +179,10 @@ async def create_team_name(message: types.Message, state: FSMContext):
 async def join_team_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "🔑 Введите код приглашения для вступления в бригаду:\n\n"
-        "Код должен быть скопирован полностью, включая все буквы и цифры."
+        "Код должен быть скопирован полностью, включая все буквы и цифры.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="new_team_menu")]
+        ])
     )
     await state.set_state(TeamStates.waiting_for_invite_code)
     await callback.answer()
@@ -210,13 +233,13 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
     await message.answer(
         f"✅ Вы вступили в бригаду *{safe_team_name}*!\n\n"
         f"👥 Теперь вы можете:\n"
-        f"• Добавлять командные задачи\n"
-        f"• Отслеживать статус задач\n"
+        f"• Добавлять командные работы\n"
+        f"• Отслеживать статус работ\n"
         f"• Видеть прогресс всей бригады",
         parse_mode="Markdown"
     )
     await message.answer(
-        f"👥 БРИГАДА: *{safe_team_name}*\n\nВыберите действие:",
+        build_team_overview_text(team),
         parse_mode="Markdown",
         reply_markup=get_team_actions_keyboard(team.id, team.name)
     )
@@ -232,13 +255,15 @@ async def show_team_tasks(callback: types.CallbackQuery):
     team = session.query(Team).filter_by(id=team_id).first()
     team_name = team.name if team else "Неизвестная бригада"
     if not team_tasks:
-        text = f"📭 Нет командных задач в бригаде '{team_name}'"
+        text = f"📭 Нет командных работ в бригаде '{team_name}'"
     else:
-        text = f"📚 КОМАНДНЫЕ ЗАДАЧИ БРИГАДЫ '{team_name}':\n\n"
+        text = f"{STATUS_HINT}\n\n\nКОМАНДНЫЕ РАБОТЫ '{team_name}':\n\n"
         for i, task in enumerate(team_tasks, 1):
             status_emoji = STATUS_EMOJI.get(task.status, "❌")
-            cat_emoji = CATEGORY_EMOJI.get(task.category, "📌")
-            text += f"{i}. {status_emoji} {cat_emoji} {task.name}\n"
+            task_category = task.category or "Без категории"
+            text += f"{i}. {status_emoji} {task.name} ({task_category})\n"
+    if not team_tasks:
+        text = f"{STATUS_HINT}\n\n\n{text}"
     await callback.message.edit_text(
         text,
         reply_markup=get_team_tasks_keyboard(team_tasks, team_id)
@@ -252,8 +277,8 @@ async def add_team_task_start(callback: types.CallbackQuery, state: FSMContext):
     team_id = int(callback.data.split("_")[3])
     await state.update_data(team_id=team_id)
     await callback.message.edit_text(
-        "📋 Выберите тип задачи:",
-        reply_markup=get_category_keyboard()
+        "Выберите тип работы:",
+        reply_markup=get_category_keyboard(team_id)
     )
     await state.set_state(TeamStates.waiting_for_task_category)
     await callback.answer()
@@ -272,7 +297,7 @@ async def select_team_task_category(callback: types.CallbackQuery, state: FSMCon
         return
     clean_category = category.replace("📝 ", "").replace("🔬 ", "")
     await state.update_data(category=clean_category)
-    await callback.message.edit_text("📝 Введите название командной задачи:")
+    await callback.message.edit_text("Введите название командной работы:")
     await state.set_state(TeamStates.waiting_for_task_name)
     await callback.answer()
 
@@ -288,7 +313,7 @@ async def save_team_custom_category(message: types.Message, state: FSMContext):
         await message.answer("❌ Название категории не должно превышать 30 символов. Попробуйте снова:")
         return
     await state.update_data(category=custom_category)
-    await message.answer("📝 Введите название командной задачи:")
+    await message.answer("Введите название командной работы:")
     await state.set_state(TeamStates.waiting_for_task_name)
 
 
@@ -296,7 +321,7 @@ async def save_team_custom_category(message: types.Message, state: FSMContext):
 async def save_team_task(message: types.Message, state: FSMContext):
     task_name = get_message_name_input(message)
     if not task_name:
-        await message.answer("❌ Отправьте текст или стикер (emoji) для названия задачи.")
+        await message.answer("❌ Отправьте текст или стикер (emoji) для названия работы.")
         return
 
     data = await state.get_data()
@@ -309,9 +334,9 @@ async def save_team_task(message: types.Message, state: FSMContext):
     if not subject:
         await message.answer(
             "❌ У вас нет ни одного предмета.\n\n"
-            "Сначала создайте предмет через раздел 'Мои предметы'.",
+            "Сначала создайте предмет через раздел 'Предметы'.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📚 Мои предметы", callback_data="my_subjects")],
+                [InlineKeyboardButton(text="📚 Предметы", callback_data="my_subjects")],
                 [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
             ])
         )
@@ -334,25 +359,26 @@ async def save_team_task(message: types.Message, state: FSMContext):
     )
     session.add(team_task)
     session.commit()
+    team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
     session.close()
     cat_emoji = CATEGORY_EMOJI.get(category, "📌")
-    await message.answer(
-        f"✅ Командная задача добавлена в бригаду *{safe_team_name}*!\n\n"
-        f"{cat_emoji} *{safe_category}*\n"
-        f"📝 {safe_task_name}\n\n"
-        f"Статус: {STATUS_EMOJI['not_done']} {STATUS_TEXT['not_done']}\n\n"
-        f"Что дальше?",
-        parse_mode="Markdown",
-        reply_markup=get_after_action_keyboard(team_id)
-    )
     await notify_team_members(
         team_id,
-        f"📢 *{safe_username}* добавил(а) новую командную задачу в бригаду *{safe_team_name}*!\n\n"
+        f"📢 *{safe_username}* добавил(а) новую командную работу в бригаду *{safe_team_name}*!\n\n"
         f"{cat_emoji} *{safe_category}*\n"
-        f"📝 {safe_task_name}\n\n"
+        f"{safe_task_name}\n\n"
         f"Статус: {STATUS_EMOJI['not_done']} {STATUS_TEXT['not_done']}",
         exclude_user_id=message.from_user.id,
         send_menu=True
+    )
+    text = f"{STATUS_HINT}\n\n\nКОМАНДНЫЕ РАБОТЫ '{team_name}':\n\n"
+    for i, task in enumerate(team_tasks, 1):
+        status_emoji = STATUS_EMOJI.get(task.status, "❌")
+        task_category = task.category or "Без категории"
+        text += f"{i}. {status_emoji} {task.name} ({task_category})\n"
+    await message.answer(
+        text,
+        reply_markup=get_team_tasks_keyboard(team_tasks, team_id)
     )
     await state.clear()
 
@@ -363,7 +389,7 @@ async def show_team_task_status(callback: types.CallbackQuery):
     team_id = int(parts[3])
     task_id = int(parts[4])
     await callback.message.edit_text(
-        "Выберите новый статус для командной задачи:",
+        f"{STATUS_HINT}\n\n\nВыберите новый статус для командной работы:",
         reply_markup=get_team_task_status_keyboard(task_id, team_id)
     )
     await callback.answer()
@@ -378,7 +404,9 @@ async def update_team_task_status(callback: types.CallbackQuery):
     try:
         task_id = int(parts[2])
         team_id = int(parts[3])
-        status_key = parts[4]
+        # Статусы могут содержать "_" (например, not_submitted),
+        # поэтому собираем хвост callback_data целиком.
+        status_key = "_".join(parts[4:])
     except (IndexError, ValueError) as e:
         await callback.answer(f"Ошибка разбора данных: {e}", show_alert=True)
         return
@@ -403,7 +431,7 @@ async def update_team_task_status(callback: types.CallbackQuery):
     user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
     team = session.query(Team).filter_by(id=team_id).first()
     if not task:
-        await callback.answer("Задача не найдена", show_alert=True)
+        await callback.answer("Работа не найдена", show_alert=True)
         session.close()
         return
     task_name = task.name
@@ -422,12 +450,12 @@ async def update_team_task_status(callback: types.CallbackQuery):
     status_emoji = STATUS_EMOJI.get(status, "❌")
     status_text = STATUS_TEXT.get(status, "Неизвестно")
     await callback.message.edit_text(
-        f"✅ Статус задачи '*{safe_task_name}*' обновлен на: {status_emoji} {status_text}",
+        f"{STATUS_HINT}\n\n\n✅ Статус работы '*{safe_task_name}*' обновлен на: {status_emoji} {status_text}",
         parse_mode="Markdown",
         reply_markup=get_after_action_keyboard(team_id)
     )
     notification_text = (
-        f"🔄 *{safe_username}* изменил(а) статус командной задачи в бригаде *{safe_team_name}*!\n\n"
+        f"🔄 *{safe_username}* изменил(а) статус командной работы в бригаде *{safe_team_name}*!\n\n"
         f"📝 *{safe_task_name}*\n"
         f"📋 Категория: {safe_task_category}\n\n"
         f"Статус изменен с: {old_status_emoji} {old_status_text}\n\n"
@@ -458,7 +486,7 @@ async def delete_team_task(callback: types.CallbackQuery):
     task = session.query(TeamTask).filter_by(id=task_id).first()
     user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
     if not task:
-        await callback.answer("Задача не найдена", show_alert=True)
+        await callback.answer("Работа не найдена", show_alert=True)
         session.close()
         return
     task_name = task.name
@@ -472,12 +500,12 @@ async def delete_team_task(callback: types.CallbackQuery):
     session.commit()
     session.close()
     await callback.message.edit_text(
-        f"🗑 Командная задача '*{safe_task_name}*' удалена!",
+        f"🗑 Командная работа '*{safe_task_name}*' удалена!",
         parse_mode="Markdown",
         reply_markup=get_after_action_keyboard(team_id)
     )
     notification_text = (
-        f"🗑 *{safe_username}* удалил(а) командную задачу в бригаде *{safe_team_name}*!\n\n"
+        f"🗑 *{safe_username}* удалил(а) командную работу в бригаде *{safe_team_name}*!\n\n"
         f"📝 *{safe_task_name}*"
     )
     await notify_team_members(
@@ -498,7 +526,7 @@ async def show_team_members(callback: types.CallbackQuery):
         await callback.message.edit_text(
             "❌ Бригада не найдена!",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="👥 Мои бригады", callback_data="my_teams")],
+                [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
                 [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
             ])
         )
@@ -526,7 +554,7 @@ async def show_team_code(callback: types.CallbackQuery):
         await callback.message.edit_text(
             "❌ Бригада не найдена!",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="👥 Мои бригады", callback_data="my_teams")],
+                [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
                 [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
             ])
         )
@@ -614,8 +642,23 @@ async def teams_menu(callback: types.CallbackQuery, state: FSMContext):
     """Показать меню бригад"""
     await state.clear()
     await callback.message.edit_text(
-        "👥 УПРАВЛЕНИЕ БРИГАДАМИ\n\n"
-        "Выберите действие:",
+        "УПРАВЛЕНИЕ БРИГАДАМИ\n\n"
+        "Выберите действие:\n\n"
+        "• Откройте список бригад, чтобы выбрать нужную\n"
+        "• Нажмите «Новая бригада», чтобы создать новую бригаду или вступить в существующую",
         reply_markup=get_teams_menu_keyboard()
+    )
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "new_team_menu")
+async def new_team_menu(callback: types.CallbackQuery, state: FSMContext):
+    """Показать меню новой бригады"""
+    await state.clear()
+    await callback.message.edit_text(
+        "Выберите действие:\n\n"
+        "• «Создать бригаду» — если хотите создать новую\n"
+        "• «Вступить в бригаду» — если у вас уже есть код приглашения",
+        reply_markup=get_new_team_keyboard()
     )
     await callback.answer()

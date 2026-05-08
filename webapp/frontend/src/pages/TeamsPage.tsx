@@ -136,7 +136,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
     <>
       <main>
         <div className="card">
-          <h2>Мои бригады</h2>
+          <h2>Бригады</h2>
           
           {error && (
             <div className={`error-message ${error.includes('Успешно') ? 'success-message' : ''}`}>

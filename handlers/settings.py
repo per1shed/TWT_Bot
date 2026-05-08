@@ -39,7 +39,7 @@ async def reset_data_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         "⚠️ *ПОДТВЕРЖДЕНИЕ СБРОСА ДАННЫХ*\n\n"
         "Вы собираетесь НАВСЕГДА удалить:\n"
-        "• 📚 Все предметы и их задачи\n"
+        "• 📚 Все предметы и их работы\n"
         "• 👥 Все бригады, в которых вы состоите\n"
         "• 📁 Все загруженные файлы\n\n"
         "Это действие НЕЛЬЗЯ отменить!\n\n"
@@ -83,11 +83,11 @@ async def reset_data_confirm(callback: types.CallbackQuery, state: FSMContext):
     # 1. Получаем все бригады пользователя (до удаления)
     user_teams = user.teams.copy()
     
-    # 2. Удаляем все предметы пользователя (каскадно удалятся и задачи, и файлы предметов)
+    # 2. Удаляем все предметы пользователя (каскадно удалятся и работы, и файлы предметов)
     subjects = session.query(Subject).filter_by(user_id=user.id).all()
     deleted_count["subjects"] = len(subjects)
     for subject in subjects:
-        # Подсчитываем задачи в предмете
+        # Подсчитываем работы в предмете
         tasks_count = session.query(Task).filter_by(subject_id=subject.id).count()
         deleted_count["tasks"] += tasks_count
         session.delete(subject)
@@ -120,7 +120,7 @@ async def reset_data_confirm(callback: types.CallbackQuery, state: FSMContext):
         
         # Если бригада опустела, удаляем её
         if len(team.members) == 0:
-            # Подсчитываем командные задачи перед удалением
+            # Подсчитываем командные работы перед удалением
             team_tasks_count = session.query(TeamTask).filter_by(team_id=team.id).count()
             deleted_count["team_tasks"] += team_tasks_count
             session.delete(team)
@@ -136,8 +136,8 @@ async def reset_data_confirm(callback: types.CallbackQuery, state: FSMContext):
         f"✅ *ВСЕ ВАШИ ДАННЫЕ УДАЛЕНЫ!*\n\n"
         f"📊 Статистика удаления:\n"
         f"• 📚 Предметов: {deleted_count['subjects']}\n"
-        f"• 📝 Задач: {deleted_count['tasks']}\n"
-        f"• 👥 Командных задач: {deleted_count['team_tasks']}\n"
+        f"• 📝 Работ: {deleted_count['tasks']}\n"
+        f"• 👥 Командных работ: {deleted_count['team_tasks']}\n"
         f"• 🏢 Бригад: {deleted_count['teams']}\n"
         f"• 📁 Файлов: {deleted_count['files']}\n\n"
         f"Вы можете начать использовать бота заново.\n\n"

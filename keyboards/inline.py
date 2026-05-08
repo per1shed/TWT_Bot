@@ -6,10 +6,10 @@ from config import ADMIN_IDS
 def get_main_keyboard(user_id: int = None):
     """Главное меню бота (4 кнопки)"""
     buttons = [
-        [InlineKeyboardButton(text="📚 Предметы", callback_data="my_subjects")],
-        [InlineKeyboardButton(text="📁 Файлы и работы", callback_data="my_files_and_tasks")],
-        [InlineKeyboardButton(text="👥 Бригады", callback_data="teams_menu")],
-        [InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings_menu")],
+        [InlineKeyboardButton(text="Предметы", callback_data="my_subjects")],
+        [InlineKeyboardButton(text="Работы и файлы", callback_data="my_files_and_tasks")],
+        [InlineKeyboardButton(text="Бригады", callback_data="teams_menu")],
+        [InlineKeyboardButton(text="⚙️", callback_data="settings_menu")],
     ]
     
     if user_id and user_id in ADMIN_IDS:
@@ -36,16 +36,16 @@ def get_cancel_keyboard(cancel_callback: str = "cancel_action"):
     ])
 
 
-# ==================== КЛАВИАТУРЫ ДЛЯ ПРЕДМЕТОВ И ЗАДАЧ ====================
+# ==================== КЛАВИАТУРЫ ДЛЯ ПРЕДМЕТОВ И РАБОТ ====================
 
 def get_category_keyboard():
     """
-    Клавиатура выбора категории задачи
+    Клавиатура выбора категории работы
     Упрощено: только Упражнение, Лабораторная работа и Своя категория
     """
     PRESET_CATEGORIES = [
-        "📝 Упражнение",
-        "🔬 Лабораторная работа",
+        "Упражнение",
+        "Лабораторная работа",
         "➕ Своя категория"
     ]
     buttons = []
@@ -56,12 +56,12 @@ def get_category_keyboard():
 
 
 def get_task_status_keyboard(task_id: int, subject_id: int):
-    """Клавиатура выбора статуса для задачи (3 статуса)"""
+    """Клавиатура выбора статуса для работы (3 статуса)"""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔴 Не выполнена", callback_data=f"status_{task_id}_{subject_id}_not_done")],
         [InlineKeyboardButton(text="🟡 Не сдана", callback_data=f"status_{task_id}_{subject_id}_not_submitted")],
         [InlineKeyboardButton(text="🟢 Сдана", callback_data=f"status_{task_id}_{subject_id}_submitted")],
-        [InlineKeyboardButton(text="🗑 Удалить задачу", callback_data=f"delete_task_{task_id}_{subject_id}")],
+        [InlineKeyboardButton(text="🗑 Удалить эту работу", callback_data=f"delete_task_{task_id}_{subject_id}")],
         [InlineKeyboardButton(text="◀️ Назад", callback_data=f"edit_task_{subject_id}")]
     ])
 
@@ -71,10 +71,18 @@ def get_task_status_keyboard(task_id: int, subject_id: int):
 def get_teams_menu_keyboard():
     """Главное меню бригад"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👥 Мои бригады", callback_data="my_teams")],
-        [InlineKeyboardButton(text="➕ Создать бригаду", callback_data="create_team")],
-        [InlineKeyboardButton(text="🔑 Вступить в бригаду", callback_data="join_team")],
+        [InlineKeyboardButton(text="Список бригад", callback_data="my_teams")],
+        [InlineKeyboardButton(text="Новая бригада", callback_data="new_team_menu")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+    ])
+
+
+def get_new_team_keyboard():
+    """Клавиатура действий для новой бригады"""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Создать бригаду", callback_data="create_team")],
+        [InlineKeyboardButton(text="Вступить в бригаду", callback_data="join_team")],
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="teams_menu")]
     ])
 
 
@@ -82,43 +90,43 @@ def get_teams_keyboard(teams):
     """Клавиатура со списком бригад пользователя"""
     buttons = []
     for team in teams:
-        buttons.append([InlineKeyboardButton(text=f"👥 {team.name}", callback_data=f"team_select_{team.id}")])
-    buttons.append([InlineKeyboardButton(text="➕ Создать бригаду", callback_data="create_team")])
-    buttons.append([InlineKeyboardButton(text="🔑 Вступить в бригаду", callback_data="join_team")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="teams_menu")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+        buttons.append([InlineKeyboardButton(text=team.name, callback_data=f"team_select_{team.id}")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data="teams_menu"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def get_team_actions_keyboard(team_id: int, team_name: str):
     """Клавиатура действий внутри бригады"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Командные работы", callback_data=f"team_tasks_{team_id}")],
-        [InlineKeyboardButton(text="👥 Участники", callback_data=f"team_members_{team_id}")],
-        [InlineKeyboardButton(text="🔑 Код приглашения", callback_data=f"team_code_{team_id}")],
-        [InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_team_task_{team_id}")],
-        [InlineKeyboardButton(text="📁 Файлы", callback_data=f"team_files_{team_id}_0")],
+        [InlineKeyboardButton(text="Список работ", callback_data=f"team_tasks_{team_id}")],
+        [InlineKeyboardButton(text="Добавить новую работу", callback_data=f"add_team_task_{team_id}")],
+        [InlineKeyboardButton(text="Файлы бригады", callback_data=f"team_files_{team_id}_0")],
         [InlineKeyboardButton(text="🚪 Покинуть бригаду", callback_data=f"leave_team_{team_id}")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="my_teams")],
-        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+        [
+            InlineKeyboardButton(text="◀️ Назад", callback_data="my_teams"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+        ]
     ])
 
 
 def get_team_tasks_keyboard(tasks, team_id: int):
-    """Клавиатура со списком командных задач"""
+    """Клавиатура со списком командных работ"""
     buttons = []
     for task in tasks:
         status_emoji = {"not_done": "🔴", "not_submitted": "🟡", "submitted": "🟢"}.get(task.status, "🔴")
-        cat_emoji = {"Упражнение": "📝", "Лабораторная работа": "🔬"}.get(task.category, "📌")
-        buttons.append([InlineKeyboardButton(text=f"{status_emoji} {cat_emoji} {task.name}", callback_data=f"team_task_edit_{team_id}_{task.id}")])
-    buttons.append([InlineKeyboardButton(text="➕ Добавить задачу", callback_data=f"add_team_task_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+        buttons.append([InlineKeyboardButton(text=f"{status_emoji} {task.name}", callback_data=f"team_task_edit_{team_id}_{task.id}")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def get_team_task_status_keyboard(task_id: int, team_id: int):
-    """Клавиатура выбора статуса для командной задачи (3 статуса)"""
+    """Клавиатура выбора статуса для командной работы (3 статуса)"""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔴 Не выполнена", callback_data=f"team_status_{task_id}_{team_id}_not_done")],
         [InlineKeyboardButton(text="🟡 Не сдана", callback_data=f"team_status_{task_id}_{team_id}_not_submitted")],
@@ -132,7 +140,7 @@ def get_after_action_keyboard(team_id: int):
     """Клавиатура после действия в бригаде"""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📋 Командные работы", callback_data=f"team_tasks_{team_id}")],
-        [InlineKeyboardButton(text="👥 Мои бригады", callback_data="my_teams")],
+        [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 
@@ -158,8 +166,10 @@ def get_subject_files_keyboard(subject_id: int, page: int = 0, total_pages: int 
             buttons.append(nav_buttons)
     
     buttons.append([InlineKeyboardButton(text="📎 Загрузить файл", callback_data=f"upload_file_subject_{subject_id}")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"subject_{subject_id}")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data=f"subject_{subject_id}"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -182,8 +192,10 @@ def get_team_files_keyboard(team_id: int, page: int = 0, total_pages: int = 1, f
             buttons.append(nav_buttons)
     
     buttons.append([InlineKeyboardButton(text="📎 Загрузить файл", callback_data=f"upload_file_team_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -253,8 +265,10 @@ def get_simple_users_keyboard(page: int = 0, total_pages: int = 1):
         nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_users_page_{page+1}"))
     if nav_buttons:
         buttons.append(nav_buttons)
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -283,8 +297,10 @@ def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
         buttons.append(nav_buttons)
     
     buttons.append([InlineKeyboardButton(text="✏️ Ввести ID вручную", callback_data="admin_broadcast_manual_id")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -325,7 +341,9 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     if nav_buttons:
         buttons.append(nav_buttons)
     
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([
+        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
+        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+    ])
     
     return InlineKeyboardMarkup(inline_keyboard=buttons)

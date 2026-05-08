@@ -36,7 +36,7 @@ def get_subject_files_keyboard(subject_id: int, page: int = 0, total_pages: int 
         if nav_buttons:
             buttons.append(nav_buttons)
     buttons.append([InlineKeyboardButton(text="📎 Загрузить файл", callback_data=f"upload_file_subject_{subject_id}")])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data=f"subject_{subject_id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"subject_{subject_id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_team_files_keyboard(team_id: int, page: int = 0, total_pages: int = 1, files=None):
@@ -54,7 +54,7 @@ def get_team_files_keyboard(team_id: int, page: int = 0, total_pages: int = 1, f
         if nav_buttons:
             buttons.append(nav_buttons)
     buttons.append([InlineKeyboardButton(text="📎 Загрузить файл", callback_data=f"upload_file_team_{team_id}")])
-    buttons.append([InlineKeyboardButton(text="🔙 Назад", callback_data=f"team_select_{team_id}")])
+    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def get_file_view_keyboard(file_id: int, source_type: str, source_id: int):
@@ -62,9 +62,9 @@ def get_file_view_keyboard(file_id: int, source_type: str, source_id: int):
     buttons.append([InlineKeyboardButton(text="📥 Скачать файл", callback_data=f"download_file_{file_id}_{source_type}_{source_id}")])
     buttons.append([InlineKeyboardButton(text="🗑 Удалить файл", callback_data=f"delete_file_{source_type}_{source_id}_{file_id}")])
     if source_type == "subject":
-        buttons.append([InlineKeyboardButton(text="🔙 Назад к файлам", callback_data=f"subject_files_{source_id}_0")])
+        buttons.append([InlineKeyboardButton(text="◀️ Назад к файлам", callback_data=f"subject_files_{source_id}_0")])
     else:
-        buttons.append([InlineKeyboardButton(text="🔙 Назад к файлам", callback_data=f"team_files_{source_id}_0")])
+        buttons.append([InlineKeyboardButton(text="◀️ Назад к файлам", callback_data=f"team_files_{source_id}_0")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 @router.callback_query(lambda c: c.data.startswith("subject_files_"))
@@ -184,7 +184,7 @@ async def download_file(callback: types.CallbackQuery):
         
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📁 К списку файлов", callback_data=f"{source_type}_files_{source_id}_0")],
-            [InlineKeyboardButton(text="🏠 В главное меню", callback_data="back_to_main")]
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
         ])
         await callback.message.answer(
             "✅ Файл успешно отправлен!\n\nЧто хотите сделать дальше?",
@@ -218,7 +218,7 @@ async def delete_subject_file(callback: types.CallbackQuery):
     await callback.message.edit_text(
         "✅ Файл удален",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"subject_files_{subject_id}_0")]
+            [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"subject_files_{subject_id}_0")]
         ])
     )
 
@@ -248,7 +248,7 @@ async def delete_team_file(callback: types.CallbackQuery):
     await callback.message.edit_text(
         "✅ Файл удален",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
+            [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"team_files_{team_id}_0")]
         ])
     )
 
@@ -304,14 +304,14 @@ async def cancel_upload_callback(callback: types.CallbackQuery, state: FSMContex
         await callback.message.edit_text(
             "❌ Загрузка файла отменена!",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"subject_files_{source_id}_0")]
+                [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"subject_files_{source_id}_0")]
             ])
         )
     else:
         await callback.message.edit_text(
             "❌ Загрузка файла отменена!",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{source_id}_0")]
+                [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"team_files_{source_id}_0")]
             ])
         )
     await callback.answer()
@@ -351,7 +351,7 @@ async def save_file(message: types.Message, state: FSMContext):
         f"🆔 ID: {file_id}\n\n"
         f"Найти его можно в списке файлов.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"{source_type}_files_{source_id}_0")]
+            [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"{source_type}_files_{source_id}_0")]
         ])
     )
     await state.clear()
@@ -377,14 +377,14 @@ async def cancel_upload_command(message: types.Message, state: FSMContext):
             await message.answer(
                 "❌ Загрузка файла отменена!",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"subject_files_{source_id}_0")]
+                    [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"subject_files_{source_id}_0")]
                 ])
             )
         elif source_type == "team":
             await message.answer(
                 "❌ Загрузка файла отменена!",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="🔙 Вернуться к файлам", callback_data=f"team_files_{source_id}_0")]
+                    [InlineKeyboardButton(text="◀️ Вернуться к файлам", callback_data=f"team_files_{source_id}_0")]
                 ])
             )
         else:

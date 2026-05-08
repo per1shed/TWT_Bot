@@ -111,8 +111,10 @@ async def support_contacts(callback: types.CallbackQuery):
         "ваше сообщение придёт администратору прямо в бот.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📨 Написать сообщение", callback_data="support_send_message")],
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu")],
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+            [
+                InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu"),
+                InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+            ]
         ])
     )
     await callback.answer()
@@ -124,23 +126,25 @@ async def support_faq(callback: types.CallbackQuery):
     await callback.message.edit_text(
         "❓ ЧАСТЫЕ ВОПРОСЫ\n\n"
         "1️⃣ <b>Как добавить предмет?</b>\n"
-        "Главное меню → Мои предметы → Добавить предмет\n\n"
-        "2️⃣ <b>Как добавить задачу?</b>\n"
-        "Выберите предмет → Добавить задачу\n\n"
+        "Главное меню → Предметы → Добавить предмет\n\n"
+        "2️⃣ <b>Как добавить работу?</b>\n"
+        "Выберите предмет → Добавить работу\n\n"
         "3️⃣ <b>Как создать бригаду?</b>\n"
         "Главное меню → Бригады → Создать бригаду\n\n"
-        "4️⃣ <b>Как изменить статус задачи?</b>\n"
-        "Выберите предмет → Изменить статус → выберите задачу\n\n"
+        "4️⃣ <b>Как изменить статус работы?</b>\n"
+        "Выберите предмет → Изменить статус → выберите работу\n\n"
         "5️⃣ <b>Как загрузить файл?</b>\n"
-        "Главное меню → Мои файлы и задачи → Загрузить файл\n\n"
+        "Главное меню → Работы и файлы → Загрузить файл\n\n"
         "6️⃣ <b>Что делать, если бот не отвечает?</b>\n"
         "Напишите в поддержку через кнопку «Написать сообщение»\n\n"
         "❓ <i>Остались вопросы? Напишите в поддержку!</i>",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📨 Написать сообщение", callback_data="support_send_message")],
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu")],
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+            [
+                InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu"),
+                InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+            ]
         ])
     )
     await callback.answer()
