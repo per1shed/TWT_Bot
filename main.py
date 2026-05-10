@@ -3,10 +3,10 @@ import logging
 import time
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
-from handlers import start, subjects, tasks, team, reset, files, admin, team_files, settings
+from handlers import start, subjects, tasks, team, reset, files, admin, team_files, settings, analytics
 from bot import bot, close_bot, log_bot_info
 from handlers.middlewares import BlockCheckMiddleware
-from handlers.error_handler import router as error_router
+from handlers.error_handler import router as error_router, configure_error_handler
 from handlers.support import router as support_router
 
 # Время запуска бота для uptime
@@ -35,6 +35,7 @@ async def main():
     
     # Создаем диспетчер
     dp = Dispatcher(storage=MemoryStorage())
+    configure_error_handler(dp.storage)
     dp.message.middleware(BlockCheckMiddleware())
     dp.callback_query.middleware(BlockCheckMiddleware())
     
@@ -45,6 +46,7 @@ async def main():
     dp.include_router(tasks.router)
     dp.include_router(team.router)
     dp.include_router(reset.router)
+    dp.include_router(analytics.router)
     dp.include_router(admin.router)
     dp.include_router(team_files.router)
     dp.include_router(settings.router)  # Настройки и сброс данных

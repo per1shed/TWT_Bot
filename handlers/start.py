@@ -1,15 +1,111 @@
 from aiogram import Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User
 from keyboards.inline import get_main_keyboard
+from main_menu_tracking import MAIN_MENU_MESSAGE_TEXT, replace_main_menu_message
 from datetime import datetime
 from bot import bot
-from config import ADMIN_IDS, SUPPORT_GROUP_ID, WELCOME_STICKER
+from config import SUPPORT_GROUP_ID, WELCOME_STICKER
 
 router = Router()
+
+# Одноразово при самом первом /start (пользователя ещё нет в БД)
+FIRST_START_GUIDE = (
+    "👋 <b>Добро пожаловать в TWT Bot</b>\n\n"
+    "Кратко, как всё устроено:\n\n"
+    "📋 <b>Главное меню</b> — четыре кнопки под следующим сообщением:\n"
+    "· <b>Предметы</b> — ваши предметы, работы по ним и файлы.\n"
+    "· <b>Работы и файлы</b> — сводка работ и список файлов.\n"
+    "· <b>Бригады</b> — командная работа и файлы бригады.\n"
+    "· <b>⚙️</b> — настройки, поддержка и сброс данных.\n\n"
+    "Чаще всего нужно <b>нажимать кнопки</b> под сообщением бота; "
+    "текстом вы вводите названия, когда бот явно просит.\n\n"
+    "❓ Подробные шаги — в <b>⚙️</b> → «🆘 Поддержка» → «❓ Частые вопросы».\n"
+    "\n"
+    "<i>Ниже откроется главное меню — можно начинать.</i>"
+)
+
+# Доступ из: ⚙️ → 🆘 Поддержка → ❓ Частые вопросы (лимит Telegram ~4096 символов на страницу)
+FAQ_PAGE_1 = (
+    "❓ <b>ЧАСТЫЕ ВОПРОСЫ</b> <i>(стр. 1 из 2)</i>\n\n"
+    "<b>Главное меню</b>\n"
+    "Открывается после /start или по кнопке «🏠 Главное меню». "
+    "Кнопки: «Предметы», «Работы и файлы», «Бригады», «⚙️» (это <b>Настройки</b>). "
+    "\n\n"
+    "<b>Как добавить предмет?</b>\n"
+    "«Предметы» → «➕ Добавить новый предмет» → введите название <b>обычным сообщением</b> в чат.\n\n"
+    "<b>Экран предмета — что есть?</b>\n"
+    "«Добавить новую работу», «Изменить статус работы», «Файлы предмета», «Удалить этот предмет»; "
+    "внизу «◀️ Назад» к списку предметов и «🏠 Главное меню».\n\n"
+    "<b>Как добавить работу по предмету?</b>\n"
+    "«Предметы» → выберите предмет по названию → «Добавить новую работу» (или «➕ Добавить работу» в списке работ). "
+    "Затем введите название работы и выберите категорию: «Упражнение», «Лабораторная работа» или «➕ Своя категория».\n\n"
+    "<b>Что означают статусы работ?</b>\n"
+    "🔴 <b>Не выполнена</b> — работа ещё не сделана.\n"
+    "🟡 <b>Не сдана</b> — сделана, но не сдана.\n"
+    "🟢 <b>Сдана</b> — сдана.\n"
+    "В разделе «Работы и файлы» вверху есть подсказка: "
+    "🔴 — не выполнена | 🟡 — не сдана | 🟢 — сдана.\n\n"
+    "<b>Как сменить статус работы?</b>\n"
+    "«Предметы» → предмет → «Изменить статус работы» <i>или</i> в списке работ по предмету «✏️ Изменить статус» "
+    "→ выберите работу → «🔴 Не выполнена» / «🟡 Не сдана» / «🟢 Сдана». "
+    "Удалить одну работу: на том же экране «🗑 Удалить эту работу».\n\n"
+    "<b>Раздел «Работы и файлы»</b>\n"
+    "Показывает сводку <b>всех</b> ваших работ по предметам и бригадам и список файлов. "
+    "Для скачивания из чата используйте ссылку-команду вида <code>/download_</code> с номером из списка.\n\n"
+    "<b>Почему бот просит нажимать кнопки, а не писать текст?</b>\n"
+    "Во многих шагах нужны именно inline-кнопки — так меньше ошибок. "
+    "Текстом вводятся названия предметов, работ и т.п., когда бот этого ждёт."
+)
+
+FAQ_PAGE_2 = (
+    "❓ <b>ЧАСТЫЕ ВОПРОСЫ</b> <i>(стр. 2 из 2)</i>\n\n"
+    "<b>Файлы к предмету</b>\n"
+    "«Предметы» → предмет → «Файлы предмета». Там «📎 Загрузить файл», список файлов; у файла: «📥 Скачать», «🗑 Удалить», «◀️ К файлам».\n\n"
+    "<b>Файлы бригады</b>\n"
+    "«Бригады» → «Список бригад» → выберите бригаду → «Файлы бригады» → «📎 Загрузить файл».\n\n"
+    "<b>Бригады: создать или войти</b>\n"
+    "«Бригады» → «Новая бригада» → «Создать бригаду» или «Вступить в бригаду» (по коду приглашения).\n\n"
+    "<b>Внутри бригады</b>\n"
+    "«Список работ», «Добавить новую работу», «Файлы бригады», «🚪 Покинуть бригаду»; навигация «◀️ Назад» / «🏠 Главное меню».\n\n"
+    "<b>Статусы командных работ</b>\n"
+    "Те же три: «🔴 Не выполнена», «🟡 Не сдана», «🟢 Сдана»; удаление в списке статусов — «🗑 Удалить».\n\n"
+    "<b>Настройки («⚙️»)</b>\n"
+    "«🆘 Поддержка» — «📨 Написать сообщение», «📞 Контакты поддержки», «❓ Частые вопросы».\n"
+    "«⚠️ Сбросить все данные» — безвозвратное удаление предметов, работ, файлов и выхода из бригад; "
+    "подтверждение только кнопками «✅ ДА, СБРОСИТЬ ВСЁ» / «❌ ОТМЕНА».\n\n"
+    "<b>Команды в чате</b>\n"
+    "<code>/start</code> — перезапуск и приветствие.\n"
+    "<code>/cancel</code> — отмена: сброса данных, сообщения в поддержку и др., если бот в этом состоянии.\n"
+    "<code>/reset</code> — быстрый переход к подтверждению сброса (как «Сбросить все данные»).\n\n"
+    "<b>Обращение в поддержку</b>\n"
+    "«📨 Написать сообщение» → опишите проблему одним или несколькими сообщениями. "
+    "«📞 Контакты поддержки» — прямой контакт администратора.\n\n"
+    "<b>Бот молчит или пишет об ошибке</b>\n"
+    "Проверьте сеть и VPN. Если повторяется — «📨 Написать сообщение» или контакты поддержки; при сбое данные восстановить нельзя, кроме резервов у себя.\n\n"
+    "<i>Нужна персональная помощь — нажмите «📨 Написать сообщение» ниже.</i>"
+)
+
+
+def _faq_reply_markup(page: int) -> InlineKeyboardMarkup:
+    rows = []
+    if page == 1:
+        rows.append([InlineKeyboardButton(text="📄 Ещё…", callback_data="support_faq_2")])
+    else:
+        rows.append([InlineKeyboardButton(text="📄 К началу FAQ", callback_data="support_faq")])
+    rows.append([InlineKeyboardButton(text="📨 Написать сообщение", callback_data="support_send_message")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
 
 # Состояния для поддержки
 class SupportStates(StatesGroup):
@@ -28,40 +124,60 @@ async def cmd_start(message: types.Message, state: FSMContext):
     if WELCOME_STICKER:
         try:
             await message.answer_sticker(WELCOME_STICKER)
-        except:
+        except Exception:
             pass
     
     session = SessionLocal()
     user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-    
+    is_first_start = user is None
+
     if not user:
         user = User(
             telegram_id=message.from_user.id,
-            username=message.from_user.username
+            username=message.from_user.username,
+            created_at=datetime.utcnow(),
         )
         session.add(user)
         session.commit()
-    
+
     session.close()
-    
-    await message.answer(
+
+    if is_first_start:
+        await message.answer(FIRST_START_GUIDE, parse_mode="HTML")
+
+    sent = await message.answer(
         f"👋 Привет, {message.from_user.first_name}!\n\n"
         f"📚 Я TWT Bot - твой помощник в учёбе!\n\n"
         f"⬇️ Выберите действие:",
-        reply_markup=get_main_keyboard(message.from_user.id)
+        reply_markup=get_main_keyboard(message.from_user.id),
     )
+    await replace_main_menu_message(message.from_user.id, sent.chat.id, sent.message_id)
 
 
 @router.callback_query(lambda c: c.data == "back_to_main")
 async def back_to_main(callback: types.CallbackQuery, state: FSMContext):
-    """Возврат в главное меню (редактируем текущее сообщение)"""
+    """Возврат в главное меню (редактируем текущее сообщение или пересоздаём при медиа из рассылки)."""
     await state.clear()
-    
-    # Редактируем ТЕКУЩЕЕ сообщение, а не отправляем новое
-    await callback.message.edit_text(
-        "📋 Главное меню:",
-        reply_markup=get_main_keyboard(callback.from_user.id)
-    )
+    uid = callback.from_user.id
+    chat_id = callback.message.chat.id
+    kb = get_main_keyboard(uid)
+    msg = callback.message
+    new_id = msg.message_id
+
+    try:
+        await msg.edit_text(MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
+    except TelegramBadRequest:
+        try:
+            await msg.edit_caption(caption=MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
+        except TelegramBadRequest:
+            try:
+                await msg.delete()
+            except TelegramBadRequest:
+                pass
+            sent = await bot.send_message(chat_id, MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
+            new_id = sent.message_id
+
+    await replace_main_menu_message(uid, chat_id, new_id)
     await callback.answer()
 
 
@@ -120,32 +236,15 @@ async def support_contacts(callback: types.CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(lambda c: c.data == "support_faq")
+@router.callback_query(lambda c: c.data in ("support_faq", "support_faq_2"))
 async def support_faq(callback: types.CallbackQuery):
-    """Показать частые вопросы"""
+    """Частые вопросы (две страницы — полный текст и точные названия кнопок)."""
+    page = 2 if callback.data == "support_faq_2" else 1
+    text = FAQ_PAGE_2 if page == 2 else FAQ_PAGE_1
     await callback.message.edit_text(
-        "❓ ЧАСТЫЕ ВОПРОСЫ\n\n"
-        "1️⃣ <b>Как добавить предмет?</b>\n"
-        "Главное меню → Предметы → Добавить предмет\n\n"
-        "2️⃣ <b>Как добавить работу?</b>\n"
-        "Выберите предмет → Добавить работу\n\n"
-        "3️⃣ <b>Как создать бригаду?</b>\n"
-        "Главное меню → Бригады → Создать бригаду\n\n"
-        "4️⃣ <b>Как изменить статус работы?</b>\n"
-        "Выберите предмет → Изменить статус → выберите работу\n\n"
-        "5️⃣ <b>Как загрузить файл?</b>\n"
-        "Главное меню → Работы и файлы → Загрузить файл\n\n"
-        "6️⃣ <b>Что делать, если бот не отвечает?</b>\n"
-        "Напишите в поддержку через кнопку «Написать сообщение»\n\n"
-        "❓ <i>Остались вопросы? Напишите в поддержку!</i>",
+        text,
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📨 Написать сообщение", callback_data="support_send_message")],
-            [
-                InlineKeyboardButton(text="◀️ Назад", callback_data="support_menu"),
-                InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
-            ]
-        ])
+        reply_markup=_faq_reply_markup(page),
     )
     await callback.answer()
 
@@ -188,7 +287,7 @@ async def support_receive_message(message: types.Message, state: FSMContext):
                 reply_markup=reply_keyboard
             )
         elif message.photo:
-            support_message += f"\n\n🖼 Фото отправлено"
+            support_message += "\n\n🖼 Фото отправлено"
             await bot.send_photo(
                 SUPPORT_GROUP_ID,
                 message.photo[-1].file_id,
@@ -197,7 +296,7 @@ async def support_receive_message(message: types.Message, state: FSMContext):
                 reply_markup=reply_keyboard
             )
         elif message.video:
-            support_message += f"\n\n🎬 Видео отправлено"
+            support_message += "\n\n🎬 Видео отправлено"
             await bot.send_video(
                 SUPPORT_GROUP_ID,
                 message.video.file_id,
@@ -206,7 +305,7 @@ async def support_receive_message(message: types.Message, state: FSMContext):
                 reply_markup=reply_keyboard
             )
         else:
-            support_message += f"\n\n💡 <i>Нажмите на кнопку ниже, чтобы ответить</i>"
+            support_message += "\n\n💡 <i>Нажмите на кнопку ниже, чтобы ответить</i>"
             await bot.send_message(
                 SUPPORT_GROUP_ID, 
                 support_message, 
@@ -279,7 +378,7 @@ async def support_reply_button(callback: types.CallbackQuery, state: FSMContext)
                     original_text = original_text.split("📝 <b>Сообщение:</b>")[1].strip()
                     if "💡" in original_text:
                         original_text = original_text.split("💡")[0].strip()
-        except:
+        except Exception:
             pass
     
     # Ссылка на пользователя
@@ -304,8 +403,8 @@ async def support_reply_button(callback: types.CallbackQuery, state: FSMContext)
         )
     
     reply_prompt += (
-        f"✏️ <b>Введите текст ответа:</b>\n"
-        f"Сообщение будет отправлено пользователю."
+        "✏️ <b>Введите текст ответа:</b>\n"
+        "Сообщение будет отправлено пользователю."
     )
     
     # Меняем кнопку на "✅ Отвечено" в исходном сообщении
@@ -329,7 +428,7 @@ async def support_reply_button(callback: types.CallbackQuery, state: FSMContext)
                     message_id=original_message_id,
                     reply_markup=new_keyboard
                 )
-        except:
+        except Exception:
             pass
     
     await callback.message.reply(
@@ -391,7 +490,7 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
                     f"✅ <b>Ответ отправлен пользователю {user_id}</b>\n\n"
                     f"📝 Текст ответа:\n{reply_text}"
                 )
-            except:
+            except Exception:
                 pass
         
         await message.answer(
@@ -405,13 +504,31 @@ async def send_reply_to_user(message: types.Message, state: FSMContext):
 
 @router.message(Command("cancel"))
 async def cancel_support(message: types.Message, state: FSMContext):
-    """Отмена отправки сообщения в поддержку"""
+    """Отмена (/cancel) для поддержки (рассылка админа — только inline-кнопкой)."""
     current_state = await state.get_state()
+    if current_state and "BroadcastStates" in current_state:
+        await message.answer(
+            "Рассылку можно отменить только кнопкой "
+            "«❌ Отменить рассылку» под сообщением с инструкцией — командой это сделать нельзя."
+        )
+        return
     if current_state == SupportStates.waiting_for_message.state:
         await state.clear()
-        await message.answer(
+        sent = await message.answer(
             "❌ Отправка сообщения отменена.",
             reply_markup=get_main_keyboard(message.from_user.id)
         )
+        await replace_main_menu_message(message.from_user.id, sent.chat.id, sent.message_id)
     else:
         await message.answer("Нет активной операции для отмены.")
+
+
+@router.message(StateFilter(None))
+async def idle_outside_flow_hints_main_menu(message: types.Message):
+    """Любой апдейт вне FSM-сценария — подсказка и главное меню (текст, медиа, стикеры и т.д.)."""
+    sent = await message.answer(
+        "Сейчас нет активного шага, где ожидался такой ввод. "
+        "Используйте кнопки ниже или команду /start.",
+        reply_markup=get_main_keyboard(message.from_user.id),
+    )
+    await replace_main_menu_message(message.from_user.id, sent.chat.id, sent.message_id)

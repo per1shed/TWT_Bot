@@ -139,8 +139,8 @@ def get_team_task_status_keyboard(task_id: int, team_id: int):
 def get_after_action_keyboard(team_id: int):
     """Клавиатура после действия в бригаде"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Командные работы", callback_data=f"team_tasks_{team_id}")],
-        [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
+        [InlineKeyboardButton(text="Список работ", callback_data=f"team_tasks_{team_id}")],
+        [InlineKeyboardButton(text="Список бригад", callback_data="my_teams")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
 
@@ -246,8 +246,8 @@ def get_admin_main_keyboard():
     """Главное меню админ-панели"""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
+        [InlineKeyboardButton(text="📈 Рассылки и опросы", callback_data="admin_broadcast_log_0")],
         [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
-        [InlineKeyboardButton(text="📋 Логи ошибок", callback_data="admin_errors")],
         [InlineKeyboardButton(text="💻 Системная информация", callback_data="admin_system")],
         [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
@@ -259,16 +259,21 @@ def get_simple_users_keyboard(page: int = 0, total_pages: int = 1):
     buttons = []
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="◀️", callback_data=f"admin_users_page_{page-1}"))
+        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_users_page_{page-1}"))
     nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_users_page_{page+1}"))
+        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_users_page_{page+1}"))
     if nav_buttons:
         buttons.append(nav_buttons)
-    buttons.append([
-        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
-        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
-    ])
+    buttons.append(
+        [InlineKeyboardButton(text="🔍 Найти по нику / ID", callback_data="admin_user_lookup_start")]
+    )
+    buttons.append(
+        [
+            InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
@@ -282,16 +287,17 @@ def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
     
     for user in users:
         username = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
-        buttons.append([InlineKeyboardButton(text=f"👤 {username}", callback_data=f"admin_broadcast_select_user_{user.telegram_id}")])
+        mark = "🔴" if getattr(user, "is_blocked", False) else "🟢"
+        buttons.append([InlineKeyboardButton(text=f"{mark} {username}", callback_data=f"admin_broadcast_select_user_{user.telegram_id}")])
     
     session.close()
     
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="◀️", callback_data=f"admin_select_user_page_{page-1}"))
+        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_select_user_page_{page-1}"))
     nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="▶️", callback_data=f"admin_select_user_page_{page+1}"))
+        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_select_user_page_{page+1}"))
     
     if nav_buttons:
         buttons.append(nav_buttons)
@@ -311,12 +317,12 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     buttons = []
     
     for user in users:
-        status_emoji = "🔴" if user.is_blocked else "🟢"
-        status_text = "Заблокирован" if user.is_blocked else "Активен"
+        status_text = "не активен" if user.is_blocked else "активен"
         username = user.username or f"id{user.telegram_id}"
+        mark = "🔴" if user.is_blocked else "🟢"
         
         buttons.append([InlineKeyboardButton(
-            text=f"{status_emoji} {username} ({status_text})", 
+            text=f"{mark} {username} · {status_text}",
             callback_data=f"user_info_{user.telegram_id}"
         )])
         
@@ -334,16 +340,21 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     # Пагинация
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="◀️ Пред.", callback_data=f"admin_users_page_{page-1}"))
+        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_users_page_{page-1}"))
     nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="След. ▶️", callback_data=f"admin_users_page_{page+1}"))
+        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_users_page_{page+1}"))
     if nav_buttons:
         buttons.append(nav_buttons)
-    
-    buttons.append([
-        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
-        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
-    ])
-    
+
+    buttons.append(
+        [InlineKeyboardButton(text="🔍 Найти по нику / ID", callback_data="admin_user_lookup_start")]
+    )
+    buttons.append(
+        [
+            InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
+            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+        ]
+    )
+
     return InlineKeyboardMarkup(inline_keyboard=buttons)

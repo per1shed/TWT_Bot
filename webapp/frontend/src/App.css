@@ -4467,3 +4467,52 @@ body.compact-mode h2 {
   }
 }
 
+/* Название по центру всей карточки; статус справа поверх (не участвует в расчёте ширины текста) */
+.team-tasks-list .task-header {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: auto;
+  align-items: center;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+
+.team-tasks-list .task-header h3 {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  width: 100%;
+  text-align: center;
+  flex: none;
+}
+
+.team-tasks-list .task-header .task-status-badge {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+  z-index: 1;
+}
+
+@media (max-width: 768px) {
+  .team-tasks-list .task-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .team-tasks-list .task-header h3 {
+    grid-column: unset;
+    grid-row: unset;
+  }
+
+  .team-tasks-list .task-header .task-status-badge {
+    grid-column: unset;
+    grid-row: unset;
+    justify-self: unset;
+    align-self: unset;
+    z-index: auto;
+  }
+}
+

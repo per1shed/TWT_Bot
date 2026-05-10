@@ -25,6 +25,7 @@ app.add_middleware(
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "TWT_Bot.db")
 
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -167,8 +168,10 @@ async def create_user_task(telegram_id: int, data: dict = Body(...)):
     if not name or not category or not subject_id:
         db.close()
         raise HTTPException(400, "Missing fields")
-    cur.execute("INSERT INTO tasks (name, category, task_type, status, user_id, subject_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (name, category, 'homework', 'not_done', user["id"], subject_id, datetime.now().isoformat()))
+    cur.execute(
+        "INSERT INTO tasks (name, category, task_type, status, user_id, subject_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (name, category, 'homework', 'not_done', user["id"], subject_id, datetime.now().isoformat()),
+    )
     db.commit()
     task_id = cur.lastrowid
     db.close()
@@ -520,83 +523,24 @@ async def reset_user_data(telegram_id: int):
     db.close()
     return {"message": "Data reset"}
 
+
+# ---------- ПОДСЧЁТ ФАЙЛОВ ПОЛЬЗОВАТЕЛЯ ----------
+@app.get("/api/users/{telegram_id}/files/count")
+async def count_user_files(telegram_id: int):
+    db = get_db()
+    cur = db.cursor()
+    cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
+    user = cur.fetchone()
+    if not user:
+        db.close()
+        return {"count": 0}
+    cur.execute("SELECT COUNT(*) as cnt FROM files WHERE uploaded_by = ?", (user["id"],))
+    count = cur.fetchone()["cnt"]
+    db.close()
+    return {"count": count}
+
+
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8001)
-
-# ---------- ПОДСЧЁТ ВСЕХ ФАЙЛОВ ПОЛЬЗОВАТЕЛЯ ----------
-@app.get("/api/users/{telegram_id}/files/count")
-async def count_user_files(telegram_id: int):
-    db = get_db()
-    cur = db.cursor()
-    
-    # Находим пользователя
-    cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
-    user = cur.fetchone()
-    if not user:
-        db.close()
-        return {"count": 0}
-    
-    # Считаем файлы, загруженные пользователем (через предметы и бригады)
-    cur.execute("SELECT COUNT(*) as cnt FROM files WHERE uploaded_by = ?", (user["id"],))
-    count = cur.fetchone()["cnt"]
-    
-    db.close()
-    return {"count": count}
-
-# ---------- ПОДСЧЁТ ВСЕХ ФАЙЛОВ ПОЛЬЗОВАТЕЛЯ ----------
-@app.get("/api/users/{telegram_id}/files/count")
-async def count_user_files(telegram_id: int):
-    db = get_db()
-    cur = db.cursor()
-    
-    cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
-    user = cur.fetchone()
-    if not user:
-        db.close()
-        return {"count": 0}
-    
-    # Считаем все файлы, загруженные пользователем
-    cur.execute("SELECT COUNT(*) as cnt FROM files WHERE uploaded_by = ?", (user["id"],))
-    count = cur.fetchone()["cnt"]
-    
-    db.close()
-    return {"count": count}
-
-# ---------- ПОДСЧЁТ ВСЕХ ФАЙЛОВ ПОЛЬЗОВАТЕЛЯ ----------
-@app.get("/api/users/{telegram_id}/files/count")
-async def count_user_files(telegram_id: int):
-    db = get_db()
-    cur = db.cursor()
-    
-    cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
-    user = cur.fetchone()
-    if not user:
-        db.close()
-        return {"count": 0}
-    
-    # Считаем все файлы, загруженные пользователем
-    cur.execute("SELECT COUNT(*) as cnt FROM files WHERE uploaded_by = ?", (user["id"],))
-    count = cur.fetchone()["cnt"]
-    
-    db.close()
-    return {"count": count}
-
-# ---------- ПОДСЧЁТ ВСЕХ ФАЙЛОВ ПОЛЬЗОВАТЕЛЯ ----------
-@app.get("/api/users/{telegram_id}/files/count")
-async def count_user_files(telegram_id: int):
-    db = get_db()
-    cur = db.cursor()
-    
-    cur.execute("SELECT id FROM users WHERE telegram_id = ?", (telegram_id,))
-    user = cur.fetchone()
-    if not user:
-        db.close()
-        return {"count": 0}
-    
-    # Считаем все файлы, загруженные пользователем
-    cur.execute("SELECT COUNT(*) as cnt FROM files WHERE uploaded_by = ?", (user["id"],))
-    count = cur.fetchone()["cnt"]
-    
-    db.close()
-    return {"count": count}

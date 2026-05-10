@@ -252,10 +252,6 @@ async def save_team_file(message: types.Message, state: FSMContext):
     file_id = file.id
     team_name = team.name
     
-    # Отправляем уведомление всем участникам бригады
-    uploader_name = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
-    await notify_team_about_file(team_id, document.file_name, uploader_name)
-    
     session.close()
     
     file_size_kb = document.file_size / 1024 if document.file_size else 0
@@ -288,28 +284,3 @@ async def team_files_page(callback: types.CallbackQuery):
     page = int(parts[4])
     await show_team_files(callback)
 
-async def notify_team_about_file(team_id: int, file_name: str, uploader_name: str):
-    """Отправляет уведомление в чат бригады о новом файле"""
-    session = SessionLocal()
-    team = session.query(Team).filter_by(id=team_id).first()
-    session.close()
-    
-    if not team:
-        return
-    
-    # Получаем список участников бригады
-    session = SessionLocal()
-    members = session.query(User).filter(User.teams.any(id=team_id)).all()
-    session.close()
-    
-    text = f"📢 *Новый файл в бригаде {team.name}!*\n\n"
-    text += f"📄 *{file_name}*\n"
-    text += f"👤 Загрузил: {uploader_name}\n\n"
-    text += f"Найти файл можно в разделе 📁 Файлы бригады."
-    
-    # Отправляем уведомление всем участникам
-    for member in members:
-        try:
-            await bot.send_message(member.telegram_id, text, parse_mode="Markdown")
-        except Exception:
-            pass  # Игнорируем ошибки отправки отдельным пользователям

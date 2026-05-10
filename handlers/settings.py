@@ -1,16 +1,27 @@
 from aiogram import Router, types
-from aiogram.filters import Command
+from aiogram.filters import Command, BaseFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task, Team, TeamTask, File
 from bot import bot
 from keyboards.inline import get_settings_keyboard, get_main_keyboard
+from handlers.input_feedback import WRONG_INPUT_USE_INLINE_BUTTONS
+from main_menu_tracking import clear_main_menu_message_id
 
 router = Router()
 
 class ResetStates(StatesGroup):
     waiting_confirmation = State()
+
+
+class NotSlashCommandText(BaseFilter):
+    """Сообщения без текстовой команды /... — чтобы /cancel и др. обрабатывались отдельно."""
+
+    async def __call__(self, message: types.Message) -> bool:
+        if message.text is None:
+            return True
+        return not message.text.startswith("/")
 
 
 def get_reset_confirmation_keyboard():
@@ -24,6 +35,7 @@ def get_reset_confirmation_keyboard():
 @router.callback_query(lambda c: c.data == "settings_menu")
 async def settings_menu(callback: types.CallbackQuery):
     """Показать меню настроек"""
+    clear_main_menu_message_id(callback.from_user.id)
     await callback.message.edit_text(
         "⚙️ НАСТРОЙКИ\n\n"
         "Здесь вы можете настроить бота под себя.\n\n"
@@ -49,6 +61,23 @@ async def reset_data_start(callback: types.CallbackQuery, state: FSMContext):
     )
     await state.set_state(ResetStates.waiting_confirmation)
     await callback.answer()
+
+
+@router.message(ResetStates.waiting_confirmation, NotSlashCommandText())
+async def reset_confirmation_wrong_input(message: types.Message, state: FSMContext):
+    """Ввод текста вместо кнопок подтверждения сброса — повтор того же экрана."""
+    await message.answer(WRONG_INPUT_USE_INLINE_BUTTONS)
+    await message.answer(
+        "⚠️ *ПОДТВЕРЖДЕНИЕ СБРОСА ДАННЫХ*\n\n"
+        "Вы собираетесь НАВСЕГДА удалить:\n"
+        "• 📚 Все предметы и их работы\n"
+        "• 👥 Все бригады, в которых вы состоите\n"
+        "• 📁 Все загруженные файлы\n\n"
+        "Это действие НЕЛЬЗЯ отменить!\n\n"
+        "Вы уверены?",
+        parse_mode="Markdown",
+        reply_markup=get_reset_confirmation_keyboard(),
+    )
 
 
 @router.callback_query(lambda c: c.data == "reset_confirm")

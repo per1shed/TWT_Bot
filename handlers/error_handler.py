@@ -1,14 +1,52 @@
 import traceback
 import logging
 from html import escape
-from aiogram import Router, types
+from aiogram import Router
 from aiogram.types import ErrorEvent
 from aiogram.exceptions import TelegramBadRequest
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
 from config import ADMIN_IDS
 from bot import bot
+from keyboards.inline import get_main_keyboard
+from main_menu_tracking import MAIN_MENU_MESSAGE_TEXT, replace_main_menu_message
 
 router = Router()
 logger = logging.getLogger(__name__)
+
+_fsm_storage = None
+
+
+def configure_error_handler(storage):
+    """Вызывать из main при создании Dispatcher — нужно для сброса FSM после ошибки."""
+    global _fsm_storage
+    _fsm_storage = storage
+
+
+async def _clear_user_fsm(chat_id: int, user_id: int) -> None:
+    if not _fsm_storage:
+        return
+    key = StorageKey(bot_id=bot.id, chat_id=chat_id, user_id=user_id)
+    ctx = FSMContext(storage=_fsm_storage, key=key)
+    await ctx.clear()
+
+
+async def _send_error_recovery(chat_id: int, user_id: int, user_message: str) -> None:
+    """Сообщение об ошибке + главное меню новым сообщением."""
+    await _clear_user_fsm(chat_id, user_id)
+    try:
+        await bot.send_message(chat_id, user_message)
+    except Exception:
+        pass
+    try:
+        sent = await bot.send_message(
+            chat_id,
+            MAIN_MENU_MESSAGE_TEXT,
+            reply_markup=get_main_keyboard(user_id),
+        )
+        await replace_main_menu_message(user_id, sent.chat.id, sent.message_id)
+    except Exception:
+        pass
 
 
 def get_user_friendly_error(error: Exception) -> str:
@@ -26,7 +64,7 @@ def get_user_friendly_error(error: Exception) -> str:
         return "🔒 Проблема с безопасным соединением. Возможно, нужно включить VPN."
     
     # Ошибки базы данных
-    if "database" in error_str or "sqlite" in error_str:
+    if "database" in error_str or "sqlite" in error_str or "postgresql" in error_str:
         return "💾 Ошибка базы данных. Администратор уже уведомлён."
     
     if "integrity" in error_str:
@@ -66,7 +104,9 @@ def get_user_friendly_error(error: Exception) -> str:
         return "❌ Неверный формат данных. Проверьте ввод."
     
     # Общая ошибка
-    return "❌ Произошла неизвестная ошибка. Администратор уже уведомлён. Попробуйте позже."
+    return (
+        "❌ Произошла ошибка. Администратор уведомлён и разбирается с проблемой."
+    )
 
 
 def extract_error_context(event: ErrorEvent) -> dict:
@@ -177,18 +217,23 @@ async def error_handler(event: ErrorEvent):
         except:
             pass
     
-    # Отправляем пользователю понятное сообщение
-    if hasattr(event, 'update') and event.update:
-        if event.update.message:
-            try:
-                await event.update.message.answer(user_message)
-            except:
-                pass
-        elif event.update.callback_query:
-            try:
-                await event.update.callback_query.answer(
-                    user_message.replace("❌", "").strip(), 
-                    show_alert=True
-                )
-            except:
-                pass
+    # Пользователю: уведомление об ошибке и сразу главное меню (сброс FSM)
+    if hasattr(event, "update") and event.update:
+        if event.update.message and event.update.message.chat:
+            uid = event.update.message.from_user.id if event.update.message.from_user else None
+            cid = event.update.message.chat.id
+            if uid is not None:
+                await _send_error_recovery(cid, uid, user_message)
+        elif event.update.callback_query and event.update.callback_query.message:
+            cb = event.update.callback_query
+            uid = cb.from_user.id if cb.from_user else None
+            cid = cb.message.chat.id if cb.message.chat else None
+            if uid is not None and cid is not None:
+                try:
+                    await cb.answer(
+                        "Произошла ошибка. См. сообщения в чате.",
+                        show_alert=False,
+                    )
+                except Exception:
+                    pass
+                await _send_error_recovery(cid, uid, user_message)

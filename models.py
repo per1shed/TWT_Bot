@@ -1,4 +1,17 @@
-from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, DateTime, Table, Boolean, text
+from sqlalchemy import (
+    create_engine,
+    Column,
+    Integer,
+    String,
+    ForeignKey,
+    DateTime,
+    Table,
+    Boolean,
+    Text,
+    UniqueConstraint,
+    text,
+    func,
+)
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 from datetime import datetime
@@ -10,10 +23,10 @@ Base = declarative_base()
 
 # Таблица связи многие-ко-многим
 user_team_association = Table(
-    'user_team_association',
+    "user_team_association",
     Base.metadata,
-    Column('user_id', Integer, ForeignKey('users.id')),
-    Column('team_id', Integer, ForeignKey('teams.id'))
+    Column("user_id", Integer, ForeignKey("users.id")),
+    Column("team_id", Integer, ForeignKey("teams.id")),
 )
 
 
@@ -23,6 +36,10 @@ class User(Base):
     telegram_id = Column(Integer, unique=True, nullable=False)
     username = Column(String, nullable=True)
     is_blocked = Column(Boolean, default=False)
+    # Регистрация в боте (для статистики; при миграции заполняется по первым работам/файлам)
+    created_at = Column(DateTime, nullable=True)
+    # Последнее сообщение с корневым главным меню (для снятия дубля после рассылки)
+    main_menu_message_id = Column(Integer, nullable=True)
     
     subjects = relationship("Subject", back_populates="user", cascade="all, delete-orphan")
     tasks = relationship("Task", back_populates="user", cascade="all, delete-orphan")
@@ -107,6 +124,55 @@ class File(Base):
     team = relationship("Team", back_populates="files")
 
 
+class BroadcastCampaign(Base):
+    """Журнал рассылок администратора (текст/медиа/опрос)."""
+    __tablename__ = "broadcast_campaigns"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    admin_telegram_id = Column(Integer, nullable=False)
+    kind = Column(String(16), nullable=False)  # regular | poll
+    target = Column(String(16), nullable=False)  # all | single
+    target_user_telegram_id = Column(Integer, nullable=True)
+    content_summary = Column(String(1000), nullable=True)
+    poll_question = Column(String(512), nullable=True)
+    poll_options_json = Column(Text, nullable=True)
+    poll_type = Column(String(16), nullable=True)  # quiz | regular
+    sent_ok = Column(Integer, default=0)
+    sent_fail = Column(Integer, default=0)
+
+
+class BroadcastPollInstance(Base):
+    """Экземпляр опроса у одного получателя (связь poll_id из Telegram ↔ кампания)."""
+    __tablename__ = "broadcast_poll_instances"
+
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("broadcast_campaigns.id"), nullable=False, index=True)
+    poll_id = Column(String(128), unique=True, nullable=False, index=True)
+    user_telegram_id = Column(Integer, nullable=False)
+    message_id = Column(Integer, nullable=True)
+
+    campaign = relationship("BroadcastCampaign", backref="poll_instances")
+
+
+class PollVote(Base):
+    """Голос в рассылочном опросе (Telegram присылает только для неанонимных опросов)."""
+    __tablename__ = "poll_votes"
+
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "voter_telegram_id", name="uq_poll_vote_campaign_voter"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("broadcast_campaigns.id"), nullable=False, index=True)
+    poll_id = Column(String(128), nullable=False, index=True)
+    voter_telegram_id = Column(Integer, nullable=False)
+    option_ids_json = Column(String(64), nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    campaign = relationship("BroadcastCampaign", backref="poll_votes")
+
+
 # Создаём базу данных
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
@@ -128,17 +194,61 @@ with engine.connect() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT 0"))
         conn.commit()
 
+    if "main_menu_message_id" not in col_names:
+        conn.execute(text("ALTER TABLE users ADD COLUMN main_menu_message_id INTEGER"))
+        conn.commit()
+
+    if "created_at" not in col_names:
+        conn.execute(text("ALTER TABLE users ADD COLUMN created_at DATETIME"))
+        conn.commit()
+
     # Миграция старых 4 статусов в новую модель из 3 статусов:
-    # done_not_submitted + need_redo -> not_submitted
-    conn.execute(text(
-        "UPDATE tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
-    ))
-    conn.execute(text(
-        "UPDATE team_tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
-    ))
+    conn.execute(
+        text(
+            "UPDATE tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
+        )
+    )
+    conn.execute(
+        text(
+            "UPDATE team_tasks SET status = 'not_submitted' "
+            "WHERE status IN ('done_not_submitted', 'need_redo')"
+        )
+    )
     conn.commit()
 
 SessionLocal = sessionmaker(bind=engine)
+
+# Бэкапол users.created_at по первой активности (работы / файлы)
+def _backfill_user_created_at():
+    s = SessionLocal()
+    try:
+        need = s.query(User).filter(User.created_at.is_(None)).all()
+        if not need:
+            return
+        task_first = dict(
+            s.query(Task.user_id, func.min(Task.created_at)).group_by(Task.user_id).all()
+        )
+        file_first = dict(
+            s.query(File.uploaded_by, func.min(File.uploaded_at)).group_by(File.uploaded_by).all()
+        )
+        from datetime import datetime as dt
+
+        for u in need:
+            candidates = []
+            if u.id in task_first and task_first[u.id]:
+                candidates.append(task_first[u.id])
+            if u.id in file_first and file_first[u.id]:
+                candidates.append(file_first[u.id])
+            u.created_at = min(candidates) if candidates else dt.utcnow()
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+
+
+_backfill_user_created_at()
 
 print("✅ База данных готова (WAL режим включён)")
 

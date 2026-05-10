@@ -5,7 +5,20 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Subject, Task, File, Team, TeamTask
 from bot import bot
 from handlers.text_utils import get_message_name_input, escape_markdown
-from handlers.text_utils import get_message_name_input
+from handlers.subjects import render_subject_tasks_for_callback
+from handlers.input_feedback import (
+    CUSTOM_CATEGORY_PROMPT,
+    TASK_NAME_PROMPT,
+    CATEGORY_LENGTH_ERROR,
+    SAVE_ERROR_GENERIC,
+    send_input_flow_failure,
+    WRONG_INPUT_USE_INLINE_BUTTONS,
+)
+from main_menu_tracking import (
+    MAIN_MENU_MESSAGE_TEXT,
+    clear_main_menu_message_id,
+    replace_main_menu_message,
+)
 
 router = Router()
 
@@ -47,6 +60,12 @@ def get_category_keyboard():
         buttons.append([InlineKeyboardButton(text=cat, callback_data=f"cat_{cat}")])
     buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="my_subjects")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_add_task_flow_cancel_keyboard(subject_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"add_task_abort_{subject_id}")],
+    ])
 
 
 async def send_task_list(user_id, subject_id, message_text):
@@ -130,15 +149,27 @@ async def add_task_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
+@router.message(TaskStates.waiting_for_category)
+async def task_category_wrong_kind(message: types.Message, state: FSMContext):
+    """Текст/медиа вместо выбора категории — подсказка и тот же шаг без смены состояния."""
+    await message.answer(WRONG_INPUT_USE_INLINE_BUTTONS)
+    await message.answer(
+        "Выберите категорию работы:",
+        reply_markup=get_category_keyboard(),
+    )
+
+
 @router.callback_query(TaskStates.waiting_for_category, lambda c: c.data.startswith("cat_"))
 async def select_category(callback: types.CallbackQuery, state: FSMContext):
     """Выбор категории работы"""
     category = callback.data.split("cat_")[1]
-    
+    data = await state.get_data()
+    subject_id = data.get("subject_id")
+
     if category == "➕ Своя категория":
         await callback.message.edit_text(
-            "📝 Введите название своей категории:\n\n"
-            "Например: 'Презентация', 'Тест', 'Экзамен' и т.д."
+            CUSTOM_CATEGORY_PROMPT,
+            reply_markup=get_add_task_flow_cancel_keyboard(subject_id),
         )
         await state.set_state(TaskStates.waiting_for_custom_category)
         await callback.answer()
@@ -147,102 +178,178 @@ async def select_category(callback: types.CallbackQuery, state: FSMContext):
     # Убираем эмодзи из названия категории
     clean_category = category.replace("📝 ", "").replace("🔬 ", "")
     await state.update_data(category=clean_category)
-    await callback.message.edit_text("Введите название работы:")
+    await callback.message.edit_text(
+        TASK_NAME_PROMPT,
+        reply_markup=get_add_task_flow_cancel_keyboard(subject_id),
+    )
     await state.set_state(TaskStates.waiting_for_task_name)
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data.startswith("add_task_abort_"))
+async def add_task_abort(callback: types.CallbackQuery, state: FSMContext):
+    await state.clear()
+    subject_id = int(callback.data.removeprefix("add_task_abort_"))
+    await render_subject_tasks_for_callback(callback, subject_id)
     await callback.answer()
 
 
 @router.message(TaskStates.waiting_for_custom_category)
 async def save_custom_category(message: types.Message, state: FSMContext):
     """Сохранение своей категории"""
-    custom_category = get_message_name_input(message)
-    if not custom_category:
-        await message.answer("❌ Отправьте текст или стикер (emoji) для названия категории.")
-        return
+    data = await state.get_data()
+    subject_id = data.get("subject_id")
+    kb = get_add_task_flow_cancel_keyboard(subject_id) if subject_id else None
+    try:
+        custom_category = get_message_name_input(message)
+        if not custom_category:
+            await send_input_flow_failure(message, CUSTOM_CATEGORY_PROMPT, kb)
+            return
 
-    if len(custom_category) > 30:
-        await message.answer("❌ Название категории не должно превышать 30 символов. Попробуйте снова:")
-        return
-    
-    await state.update_data(category=custom_category)
-    await message.answer("Введите название работы:")
-    await state.set_state(TaskStates.waiting_for_task_name)
+        if len(custom_category) > 30:
+            await send_input_flow_failure(
+                message, CUSTOM_CATEGORY_PROMPT, kb, note=CATEGORY_LENGTH_ERROR
+            )
+            return
+
+        await state.update_data(category=custom_category)
+        await message.answer(
+            TASK_NAME_PROMPT,
+            reply_markup=kb,
+        )
+        await state.set_state(TaskStates.waiting_for_task_name)
+    except Exception:
+        await send_input_flow_failure(message, CUSTOM_CATEGORY_PROMPT, kb)
 
 
 @router.message(TaskStates.waiting_for_task_name)
 async def save_task(message: types.Message, state: FSMContext):
     """Сохранение работы"""
-    task_name = get_message_name_input(message)
-    if not task_name:
-        await message.answer("❌ Отправьте текст или стикер (emoji) для названия работы.")
-        return
-
     data = await state.get_data()
-    subject_id = data.get('subject_id')
-    category = data.get('category', 'Упражнение')
-    
-    session = SessionLocal()
-    user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-    
-    # Проверяем, существует ли предмет
-    subject = session.query(Subject).filter_by(id=subject_id, user_id=user.id).first()
-    if not subject:
+    subject_id = data.get("subject_id")
+    kb = get_add_task_flow_cancel_keyboard(subject_id) if subject_id else None
+    try:
+        task_name = get_message_name_input(message)
+        if not task_name:
+            await send_input_flow_failure(message, TASK_NAME_PROMPT, kb)
+            return
+
+        category = data.get("category", "Упражнение")
+
+        session = SessionLocal()
+        try:
+            user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+            if not user:
+                await message.answer("❌ Пользователь не найден. Нажмите /start.")
+                await state.clear()
+                return
+
+            if not subject_id:
+                await message.answer(
+                    "❌ Сессия добавления устарела. Откройте предмет и добавьте работу снова."
+                )
+                await state.clear()
+                return
+
+            subject = session.query(Subject).filter_by(
+                id=subject_id, user_id=user.id
+            ).first()
+            if not subject:
+                await message.answer(
+                    "❌ Предмет не найден. Пожалуйста, добавьте предмет сначала.",
+                    reply_markup=InlineKeyboardMarkup(
+                        inline_keyboard=[
+                            [
+                                InlineKeyboardButton(
+                                    text="📚 Предметы", callback_data="my_subjects"
+                                )
+                            ],
+                            [
+                                InlineKeyboardButton(
+                                    text="🏠 Главное меню", callback_data="back_to_main"
+                                )
+                            ],
+                        ]
+                    ),
+                )
+                await state.clear()
+                return
+
+            task = Task(
+                name=task_name,
+                category=category,
+                task_type="homework",
+                user_id=user.id,
+                subject_id=subject_id,
+                status="not_done",
+            )
+            session.add(task)
+            session.commit()
+        except Exception:
+            session.rollback()
+            await send_input_flow_failure(
+                message, TASK_NAME_PROMPT, kb, note=SAVE_ERROR_GENERIC
+            )
+            return
+        finally:
+            session.close()
+
+        session = SessionLocal()
+        subject = session.query(Subject).filter_by(id=subject_id).first()
+        all_tasks = session.query(Task).filter_by(subject_id=subject_id).all()
+        safe_subject_name = escape_markdown(subject.name.upper()) if subject else "ПРЕДМЕТ"
+        text = f"{STATUS_HINT}\n\n\n📘 РАБОТЫ ПО ПРЕДМЕТУ {safe_subject_name}:\n\n"
+
+        if not all_tasks:
+            text += "📭 Нет работ.\n\n"
+        else:
+            for i, current_task in enumerate(all_tasks, 1):
+                status_emoji = STATUS_EMOJI.get(current_task.status, "❌")
+                safe_task_name = escape_markdown(current_task.name)
+                safe_task_category = escape_markdown(current_task.category or "Без категории")
+                text += f"{i}. {status_emoji} {safe_task_name} ({safe_task_category})\n"
+            text += "\n"
+
         await message.answer(
-            "❌ Предмет не найден. Пожалуйста, добавьте предмет сначала.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="📚 Предметы", callback_data="my_subjects")],
-                [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
-            ])
+            text,
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="Добавить новую работу",
+                            callback_data=f"add_task_to_subject_{subject_id}",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text="Изменить статус работы",
+                            callback_data=f"edit_task_{subject_id}",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text="Файлы предмета",
+                            callback_data=f"subject_files_{subject_id}_0",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            text="Удалить этот предмет",
+                            callback_data=f"delete_subject_{subject_id}",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(text="◀️ Назад", callback_data="my_subjects"),
+                        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+                    ],
+                ]
+            ),
         )
         session.close()
         await state.clear()
-        return
-    
-    task = Task(
-        name=task_name,
-        category=category,
-        task_type="homework",  # legacy-поле, больше не используется для разделения
-        user_id=user.id,
-        subject_id=subject_id,
-        status="not_done"
-    )
-    session.add(task)
-    session.commit()
-    session.close()
-    
-    # Возвращаем пользователя к экрану текущего предмета
-    session = SessionLocal()
-    subject = session.query(Subject).filter_by(id=subject_id).first()
-    all_tasks = session.query(Task).filter_by(subject_id=subject_id).all()
-    safe_subject_name = escape_markdown(subject.name.upper()) if subject else "ПРЕДМЕТ"
-    text = f"{STATUS_HINT}\n\n\n📘 РАБОТЫ ПО ПРЕДМЕТУ {safe_subject_name}:\n\n"
-
-    if not all_tasks:
-        text += "📭 Нет работ.\n\n"
-    else:
-        for i, current_task in enumerate(all_tasks, 1):
-            status_emoji = STATUS_EMOJI.get(current_task.status, "❌")
-            safe_task_name = escape_markdown(current_task.name)
-            safe_task_category = escape_markdown(current_task.category or "Без категории")
-            text += f"{i}. {status_emoji} {safe_task_name} ({safe_task_category})\n"
-        text += "\n"
-
-    await message.answer(
-        text,
-        parse_mode="Markdown",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Добавить новую работу", callback_data=f"add_task_to_subject_{subject_id}")],
-            [InlineKeyboardButton(text="Изменить статус работы", callback_data=f"edit_task_{subject_id}")],
-            [InlineKeyboardButton(text="Файлы предмета", callback_data=f"subject_files_{subject_id}_0")],
-            [InlineKeyboardButton(text="Удалить этот предмет", callback_data=f"delete_subject_{subject_id}")],
-            [
-                InlineKeyboardButton(text="◀️ Назад", callback_data="my_subjects"),
-                InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
-            ],
-        ]),
-    )
-    session.close()
-    await state.clear()
+    except Exception:
+        await send_input_flow_failure(message, TASK_NAME_PROMPT, kb)
 
 
 @router.callback_query(lambda c: c.data.startswith("edit_task_"))
@@ -426,11 +533,12 @@ async def notify_user(user_id, message_text, send_menu=False):
         
         if send_menu:
             from keyboards.inline import get_main_keyboard
-            await bot.send_message(
+            sent = await bot.send_message(
                 user_id,
-                "📋 Главное меню:",
+                MAIN_MENU_MESSAGE_TEXT,
                 reply_markup=get_main_keyboard(user_id)
             )
+            await replace_main_menu_message(user_id, sent.chat.id, sent.message_id)
     except Exception as e:
         print(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
 
@@ -438,6 +546,7 @@ async def notify_user(user_id, message_text, send_menu=False):
 @router.callback_query(lambda c: c.data == "my_files_and_tasks")
 async def my_files_and_tasks(callback: types.CallbackQuery):
     """Показать все файлы и работы пользователя (группировка по предметам/бригадам)"""
+    clear_main_menu_message_id(callback.from_user.id)
     session = SessionLocal()
     user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
     
@@ -640,10 +749,8 @@ async def quick_add_task_subject_selected(callback: types.CallbackQuery, state: 
     await state.update_data(subject_id=subject_id)
     
     await callback.message.edit_text(
-        "Введите название работы:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="my_files_and_tasks")]
-        ])
+        TASK_NAME_PROMPT,
+        reply_markup=get_add_task_flow_cancel_keyboard(subject_id),
     )
     await state.set_state(TaskStates.waiting_for_task_name)
     await callback.answer()
