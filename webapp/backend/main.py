@@ -1,5 +1,7 @@
 from fastapi import FastAPI, HTTPException, UploadFile, File as FastAPIFile, Form, Body
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
 from fastapi.responses import StreamingResponse
 from datetime import datetime
 import sqlite3
@@ -14,6 +16,41 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = FastAPI(title="TWT Bot API", version="1.0.0")
+
+
+class WebappActivityMiddleware(BaseHTTPMiddleware):
+    """Фиксирует обращение к API веб-приложения для пользователя (та же БД, что у бота)."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        if response.status_code < 200 or response.status_code >= 300:
+            return response
+        path = request.url.path
+        if not path.startswith("/api/users/"):
+            return response
+        parts = [p for p in path.split("/") if p]
+        if len(parts) < 3 or parts[0] != "api" or parts[1] != "users":
+            return response
+        tid_s = parts[2]
+        if not tid_s.isdigit():
+            return response
+        try:
+            db = sqlite3.connect(DB_PATH)
+            try:
+                cur = db.cursor()
+                cur.execute(
+                    "UPDATE users SET webapp_last_seen_at = ? WHERE telegram_id = ?",
+                    (datetime.utcnow(), int(tid_s)),
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
+        return response
+
+
+app.add_middleware(WebappActivityMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +80,41 @@ def normalize_name(value: str | None) -> str | None:
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 TELEGRAM_API_URL = f"https://api.telegram.org/bot{BOT_TOKEN}"
+
+UPLOAD_OK_TEXT = "✅ Файл успешно загружен"
+
+
+def _main_menu_keyboard_inline() -> dict:
+    return {"inline_keyboard": [[{"text": "🏠 Главное меню", "callback_data": "back_to_main"}]]}
+
+
+async def _telegram_send_file_then_success_note(
+    client: httpx.AsyncClient,
+    telegram_id: int,
+    filename: str,
+    content: bytes,
+) -> str:
+    """Сначала документ без подписи, затем текст с кнопкой «Главное меню». Возвращает file_id."""
+    doc_res = await client.post(
+        f"{TELEGRAM_API_URL}/sendDocument",
+        files={"document": (filename, content)},
+        data={"chat_id": str(telegram_id)},
+    )
+    dj = doc_res.json()
+    if not dj.get("ok"):
+        raise HTTPException(500, f"Telegram sendDocument: {dj}")
+    file_id = dj["result"]["document"]["file_id"]
+    sm = await client.post(
+        f"{TELEGRAM_API_URL}/sendMessage",
+        json={
+            "chat_id": telegram_id,
+            "text": UPLOAD_OK_TEXT,
+            "reply_markup": _main_menu_keyboard_inline(),
+        },
+    )
+    sm.json()
+    return file_id
+
 
 VALID_STATUSES = ["not_done", "not_submitted", "submitted"]
 
@@ -322,13 +394,14 @@ async def upload_file_to_team(team_id: int, file: UploadFile = FastAPIFile(...),
         db.close()
         raise HTTPException(403, "Not a member")
     content = await file.read()
-    async with httpx.AsyncClient() as client:
-        res = await client.post(f"{TELEGRAM_API_URL}/sendDocument", files={"document": (file.filename, content)}, data={"chat_id": telegram_id})
-        result = res.json()
-    if not result.get("ok"):
+    try:
+        async with httpx.AsyncClient() as client:
+            file_id = await _telegram_send_file_then_success_note(
+                client, telegram_id, file.filename, content
+            )
+    except HTTPException:
         db.close()
-        raise HTTPException(500, "Telegram error")
-    file_id = result["result"]["document"]["file_id"]
+        raise
     cur.execute("INSERT INTO files (file_id, file_name, file_size, uploaded_by, team_id, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (file_id, file.filename, len(content), user["id"], team_id, datetime.now().isoformat()))
     db.commit()
@@ -384,15 +457,11 @@ async def create_team_task(team_id: int, data: dict = Body(...)):
     if not user:
         db.close()
         raise HTTPException(404, "User not found")
-    cur.execute("SELECT id FROM subjects WHERE user_id = ? ORDER BY id LIMIT 1", (user["id"],))
-    subject = cur.fetchone()
-    if not subject:
-        db.close()
-        raise HTTPException(400, "At least one subject is required before creating team task")
 
+    # Командные работы не привязаны к предмету (как в Telegram-боте: subject_id=None)
     cur.execute(
         "INSERT INTO team_tasks (name, category, status, team_id, subject_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (name, category, 'not_done', team_id, subject["id"], user["id"], datetime.now().isoformat())
+        (name, category, 'not_done', team_id, None, user["id"], datetime.now().isoformat())
     )
     db.commit()
     task_id = cur.lastrowid
@@ -445,13 +514,14 @@ async def upload_file_to_subject(subject_id: int, file: UploadFile = FastAPIFile
         db.close()
         raise HTTPException(403, "No permission")
     content = await file.read()
-    async with httpx.AsyncClient() as client:
-        res = await client.post(f"{TELEGRAM_API_URL}/sendDocument", files={"document": (file.filename, content)}, data={"chat_id": telegram_id})
-        result = res.json()
-    if not result.get("ok"):
+    try:
+        async with httpx.AsyncClient() as client:
+            file_id = await _telegram_send_file_then_success_note(
+                client, telegram_id, file.filename, content
+            )
+    except HTTPException:
         db.close()
-        raise HTTPException(500, "Telegram error")
-    file_id = result["result"]["document"]["file_id"]
+        raise
     cur.execute("INSERT INTO files (file_id, file_name, file_size, uploaded_by, subject_id, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (file_id, file.filename, len(content), user["id"], subject_id, datetime.now().isoformat()))
     db.commit()

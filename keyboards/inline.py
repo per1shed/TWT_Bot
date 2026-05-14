@@ -317,13 +317,12 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     buttons = []
     
     for user in users:
-        status_text = "не активен" if user.is_blocked else "активен"
-        username = user.username or f"id{user.telegram_id}"
-        mark = "🔴" if user.is_blocked else "🟢"
-        
+        display = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
+        mark = "❌" if user.is_blocked else "🟢"
+
         buttons.append([InlineKeyboardButton(
-            text=f"{mark} {username} · {status_text}",
-            callback_data=f"user_info_{user.telegram_id}"
+            text=f"{mark} {display}",
+            callback_data=f"user_actions_{user.telegram_id}"
         )])
         
         if user.is_blocked:

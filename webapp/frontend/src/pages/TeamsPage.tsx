@@ -17,6 +17,39 @@ interface TeamsPageProps {
   onBack: () => void;
 }
 
+const CopyGlyph: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden
+  >
+    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+const CheckGlyph: React.FC<{ className?: string }> = ({ className }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden
+  >
+    <polyline points="20 6 9 17 4 12" />
+  </svg>
+);
+
 const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,6 +60,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
+  const [copiedTeamId, setCopiedTeamId] = useState<number | null>(null);
 
   useEffect(() => {
     loadTeams();
@@ -66,6 +100,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
       });
 
       setInviteCode(data.code || null);
+      setCopySuccess(false);
       setNewTeamName('');
       setShowCreateForm(false);
       loadTeams();
@@ -120,6 +155,22 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
     }
   };
 
+  const copyTeamCode = async (e: React.MouseEvent, teamId: number, code: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      if (!navigator.clipboard) {
+        throw new Error('Clipboard API недоступен в этом браузере');
+      }
+      await navigator.clipboard.writeText(code);
+      setCopiedTeamId(teamId);
+      setTimeout(() => setCopiedTeamId((id) => (id === teamId ? null : id)), 2000);
+    } catch (err) {
+      console.error('Failed to copy team code:', err);
+      setError(err instanceof Error ? err.message : 'Не удалось скопировать код бригады');
+    }
+  };
+
   const formatDate = (dateString: string) => {
     if (!dateString) return 'недавно';
     try {
@@ -149,10 +200,22 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
               <h3>Бригада создана!</h3>
               <p>Код для приглашения участников:</p>
               <div className="invite-code-container">
-                <div className="invite-code">{inviteCode}</div>
-                <button className="copy-btn" onClick={copyToClipboard}>
-                  {copySuccess ? 'Скопировано' : 'Копировать'}
-                </button>
+                <div className="invite-code-with-copy">
+                  <div className="invite-code">{inviteCode}</div>
+                  <button
+                    type="button"
+                    className="copy-icon-btn"
+                    title={copySuccess ? 'Скопировано' : 'Скопировать код'}
+                    aria-label="Скопировать код приглашения"
+                    onClick={() => void copyToClipboard()}
+                  >
+                    {copySuccess ? (
+                      <CheckGlyph className="copy-icon-btn__svg copy-icon-btn__svg--ok" />
+                    ) : (
+                      <CopyGlyph className="copy-icon-btn__svg" />
+                    )}
+                  </button>
+                </div>
               </div>
               <button className="close-invite-btn" onClick={() => setInviteCode(null)}>
                 Закрыть
@@ -164,24 +227,52 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
             <p>У вас пока нет бригад. Создайте или вступите в бригаду!</p>
           ) : (
             <div className="teams-list">
-              {teams.map(team => (
-                <button
-                  key={team.id}
-                  className="team-card-btn"
-                  onClick={() => onNavigate('team-detail', team.id, team.name)}
-                >
-                  <div className="team-card-content">
-                    <div className="team-header">
-                      <h3>{team.name}</h3>
-                      <span className="member-count">{team.member_count} участников</span>
-                    </div>
-                    <div className="team-footer">
-                      <span className="team-code">Код: {team.code}</span>
-                      <span className="team-date">Создана: {formatDate(team.created_at)}</span>
+              {teams.map(team => {
+                const openTeam = () => onNavigate('team-detail', team.id, team.name);
+                return (
+                  <div
+                    key={team.id}
+                    className="team-card-btn"
+                    role="button"
+                    tabIndex={0}
+                    onClick={openTeam}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        openTeam();
+                      }
+                    }}
+                  >
+                    <div className="team-card-content">
+                      <div className="team-header">
+                        <h3>{team.name}</h3>
+                        <div className="team-header-chips">
+                          <span className="member-count">{team.member_count} участников</span>
+                          <span className="member-count">Создана: {formatDate(team.created_at)}</span>
+                        </div>
+                      </div>
+                      <div className="team-footer">
+                        <div className="team-code-field team-code-field--minimal">
+                          <span className="team-code">Код: {team.code}</span>
+                          <button
+                            type="button"
+                            className="copy-icon-btn"
+                            title={copiedTeamId === team.id ? 'Скопировано' : 'Скопировать код'}
+                            aria-label="Скопировать код бригады"
+                            onClick={(ev) => void copyTeamCode(ev, team.id, team.code)}
+                          >
+                            {copiedTeamId === team.id ? (
+                              <CheckGlyph className="copy-icon-btn__svg copy-icon-btn__svg--ok" />
+                            ) : (
+                              <CopyGlyph className="copy-icon-btn__svg" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
           

@@ -40,6 +40,8 @@ class User(Base):
     created_at = Column(DateTime, nullable=True)
     # Последнее сообщение с корневым главным меню (для снятия дубля после рассылки)
     main_menu_message_id = Column(Integer, nullable=True)
+    # Последний успешный запрос к веб-API (путь /api/users/<telegram_id>/…)
+    webapp_last_seen_at = Column(DateTime, nullable=True)
     
     subjects = relationship("Subject", back_populates="user", cascade="all, delete-orphan")
     tasks = relationship("Task", back_populates="user", cascade="all, delete-orphan")
@@ -173,6 +175,29 @@ class PollVote(Base):
     campaign = relationship("BroadcastCampaign", backref="poll_votes")
 
 
+class BroadcastPinSettings(Base):
+    """Текущие настройки закрепа (одна строка id=1), чтобы переживали /start и state.clear()."""
+    __tablename__ = "broadcast_pin_settings"
+
+    id = Column(Integer, primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+    pin_text = Column(Text, nullable=True)
+    ttl_sec = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, nullable=True)
+
+
+class BroadcastPinLog(Base):
+    """История рассылок закрепа пользователям."""
+    __tablename__ = "broadcast_pin_log"
+
+    id = Column(Integer, primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    pin_text_preview = Column(String(600), nullable=True)
+    ttl_sec = Column(Integer, nullable=False, default=0)
+    recipients_ok = Column(Integer, nullable=False, default=0)
+    recipients_fail = Column(Integer, nullable=False, default=0)
+
+
 # Создаём базу данных
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 
@@ -196,6 +221,10 @@ with engine.connect() as conn:
 
     if "main_menu_message_id" not in col_names:
         conn.execute(text("ALTER TABLE users ADD COLUMN main_menu_message_id INTEGER"))
+        conn.commit()
+
+    if "webapp_last_seen_at" not in col_names:
+        conn.execute(text("ALTER TABLE users ADD COLUMN webapp_last_seen_at DATETIME"))
         conn.commit()
 
     if "created_at" not in col_names:

@@ -6,10 +6,26 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User
 from keyboards.inline import get_main_keyboard
-from main_menu_tracking import MAIN_MENU_MESSAGE_TEXT, replace_main_menu_message
+from main_menu_tracking import (
+    MAIN_MENU_MESSAGE_TEXT,
+    replace_main_menu_message,
+    telegram_bad_request_is_not_modified,
+)
 from datetime import datetime
+from typing import Optional
+
 from bot import bot
 from config import SUPPORT_GROUP_ID, WELCOME_STICKER
+
+
+def _not_file_download_command(message: types.Message) -> bool:
+    """Не считать /download_<id> «лишним вводом» — его обрабатывает handlers.tasks."""
+    text = (message.text or "").strip()
+    if not text:
+        return True
+    first = text.split()[0]
+    return not first.lower().startswith("/download_")
+
 
 router = Router()
 
@@ -111,22 +127,17 @@ def _faq_reply_markup(page: int) -> InlineKeyboardMarkup:
 class SupportStates(StatesGroup):
     waiting_for_message = State()
 
-# ID стикера приветствия (замените на ваш)
-WELCOME_STICKER = WELCOME_STICKER
-
-
 @router.message(Command("start"))
 async def cmd_start(message: types.Message, state: FSMContext):
     """Обработчик команды /start"""
     await state.clear()
-    
-    # Отправляем стикер из config
+
     if WELCOME_STICKER:
         try:
             await message.answer_sticker(WELCOME_STICKER)
         except Exception:
             pass
-    
+
     session = SessionLocal()
     user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
     is_first_start = user is None
@@ -145,10 +156,9 @@ async def cmd_start(message: types.Message, state: FSMContext):
     if is_first_start:
         await message.answer(FIRST_START_GUIDE, parse_mode="HTML")
 
+    name = message.from_user.first_name or "друг"
     sent = await message.answer(
-        f"👋 Привет, {message.from_user.first_name}!\n\n"
-        f"📚 Я TWT Bot - твой помощник в учёбе!\n\n"
-        f"⬇️ Выберите действие:",
+        f"{name}, привет! TWT Bot на связи. Выбери, с чего начать:",
         reply_markup=get_main_keyboard(message.from_user.id),
     )
     await replace_main_menu_message(message.from_user.id, sent.chat.id, sent.message_id)
@@ -163,29 +173,44 @@ async def back_to_main(callback: types.CallbackQuery, state: FSMContext):
     kb = get_main_keyboard(uid)
     msg = callback.message
     new_id = msg.message_id
+    fallback_delete: Optional[int] = None
 
     try:
         await msg.edit_text(MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
-    except TelegramBadRequest:
+    except TelegramBadRequest as e:
+        if telegram_bad_request_is_not_modified(e):
+            await replace_main_menu_message(uid, chat_id, new_id)
+            await callback.answer()
+            return
         try:
             await msg.edit_caption(caption=MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
-        except TelegramBadRequest:
+        except TelegramBadRequest as e2:
+            if telegram_bad_request_is_not_modified(e2):
+                await replace_main_menu_message(uid, chat_id, new_id)
+                await callback.answer()
+                return
             try:
                 await msg.delete()
             except TelegramBadRequest:
-                pass
+                fallback_delete = msg.message_id
             sent = await bot.send_message(chat_id, MAIN_MENU_MESSAGE_TEXT, reply_markup=kb)
             new_id = sent.message_id
 
-    await replace_main_menu_message(uid, chat_id, new_id)
+    await replace_main_menu_message(
+        uid,
+        chat_id,
+        new_id,
+        fallback_delete_message_id=fallback_delete,
+    )
     await callback.answer()
 
 
 # ==================== ПОДДЕРЖКА ====================
 
 @router.callback_query(lambda c: c.data == "support_menu")
-async def support_menu(callback: types.CallbackQuery):
+async def support_menu(callback: types.CallbackQuery, state: FSMContext):
     """Меню поддержки"""
+    await state.clear()
     await callback.message.edit_text(
         "🆘 ПОДДЕРЖКА\n\n"
         "Если у вас возникли проблемы с ботом, "
@@ -210,7 +235,7 @@ async def support_send_message(callback: types.CallbackQuery, state: FSMContext)
         "Напишите ваше сообщение. Я передам его администратору.\n\n"
         "Постарайтесь описать проблему подробно, чтобы мы могли быстрее вам помочь.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="back_to_main")]
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="support_menu")]
         ])
     )
     await callback.answer()
@@ -523,12 +548,25 @@ async def cancel_support(message: types.Message, state: FSMContext):
         await message.answer("Нет активной операции для отмены.")
 
 
-@router.message(StateFilter(None))
+@router.message(StateFilter(None), _not_file_download_command)
 async def idle_outside_flow_hints_main_menu(message: types.Message):
-    """Любой апдейт вне FSM-сценария — подсказка и главное меню (текст, медиа, стикеры и т.д.)."""
-    sent = await message.answer(
-        "Сейчас нет активного шага, где ожидался такой ввод. "
-        "Используйте кнопки ниже или команду /start.",
-        reply_markup=get_main_keyboard(message.from_user.id),
-    )
-    await replace_main_menu_message(message.from_user.id, sent.chat.id, sent.message_id)
+    """
+    Любой апдейт вне FSM — подсказка и главное меню.
+    Служебное «сообщение закреплено» от Telegram не ругаем — показываем нейтральное главное меню.
+    """
+    uid = message.from_user.id
+    kb = get_main_keyboard(uid)
+
+    if message.pinned_message is not None:
+        text = (
+            "Вы в главном меню.\n"
+            "Выберите действие ниже или нажмите /start."
+        )
+    else:
+        text = (
+            "Сейчас нет активного шага, где ожидался такой ввод. "
+            "Используйте кнопки ниже или команду /start."
+        )
+
+    sent = await message.answer(text, reply_markup=kb)
+    await replace_main_menu_message(uid, sent.chat.id, sent.message_id)

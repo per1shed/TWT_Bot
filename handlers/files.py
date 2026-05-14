@@ -1,5 +1,6 @@
 import os
 from aiogram import Router, types
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -101,7 +102,11 @@ async def show_subject_files(callback: types.CallbackQuery):
             text += f"{i}. 📄 {file.file_name}\n   👤 {uploader_name} | 📅 {file.uploaded_at.strftime('%d.%m.%Y')} | 📦 {size_str}\n\n"
     
     session.close()
-    await callback.message.edit_text(text, reply_markup=get_subject_files_keyboard(subject_id, page, total_pages, files if files else None))
+    kb = get_subject_files_keyboard(subject_id, page, total_pages, files if files else None)
+    try:
+        await callback.message.edit_text(text, reply_markup=kb)
+    except TelegramBadRequest:
+        await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
 
 @router.callback_query(lambda c: c.data.startswith("team_files_"))
@@ -138,7 +143,11 @@ async def show_team_files(callback: types.CallbackQuery):
             text += f"{i}. 📄 {file.file_name}\n   👤 {uploader_name} | 📅 {file.uploaded_at.strftime('%d.%m.%Y')} | 📦 {size_str}\n\n"
     
     session.close()
-    await callback.message.edit_text(text, reply_markup=get_team_files_keyboard(team_id, page, total_pages, files if files else None))
+    kb = get_team_files_keyboard(team_id, page, total_pages, files if files else None)
+    try:
+        await callback.message.edit_text(text, reply_markup=kb)
+    except TelegramBadRequest:
+        await callback.message.answer(text, reply_markup=kb)
     await callback.answer()
 
 @router.callback_query(lambda c: c.data.startswith("view_file_"))

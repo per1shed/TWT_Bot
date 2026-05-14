@@ -2,18 +2,20 @@ import html
 import time
 import asyncio
 import os
+from threading import Lock
 import json
 import subprocess
 from typing import List, Optional
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from aiogram import F, Router, types
 from aiogram.enums import ContentType
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from sqlalchemy import func
+from aiogram.exceptions import TelegramBadRequest
+from sqlalchemy import func, text
 
 from models import (
     SessionLocal,
@@ -26,13 +28,15 @@ from models import (
     BroadcastCampaign,
     BroadcastPollInstance,
     PollVote,
+    BroadcastPinSettings,
+    BroadcastPinLog,
     user_team_association,
 )
 from config import ADMIN_IDS, DATABASE_PATH
 import logging
 from bot import bot
 from main_menu_tracking import clear_main_menu_message_id
-from msk_time import format_datetime_msk, poll_question_with_msk_note
+from msk_time import MSK, format_datetime_msk, poll_question_with_msk_note
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -53,6 +57,230 @@ def _git_revision_short() -> str:
         return out.decode().strip()
     except Exception:
         return "—"
+
+
+def _latency_load_score_0_100(ms: float) -> int:
+    """Оценка 0–100 по суммарной задержке замера; ~70 — заметное замедление, ~100 — очень тяжёлый отклик."""
+    if ms <= 10:
+        return int(min(69, ms * 3.8))
+    if ms <= 45:
+        return int(38 + (ms - 10) * (32 / 35))
+    if ms <= 110:
+        return int(70 + (ms - 45) * (30 / 65))
+    return 100
+
+
+def _volume_load_score_0_100(nu: int, tasks_total: int) -> int:
+    """Оценка по объёму строк (пользователи и все работы)."""
+    u = (nu / 2800.0) * 100 if nu else 0.0
+    t = (tasks_total / 70000.0) * 100 if tasks_total else 0.0
+    return int(min(100, max(u, t)))
+
+
+def _combined_db_load_0_100(probe_ms: float, peak_ms: float, nu: int, tasks_total: int) -> int:
+    """Итог: хуже из «задержка» и «объём» (max), по задержке берётся max(текущий замер, пик)."""
+    ms = max(probe_ms, peak_ms)
+    return min(100, max(_latency_load_score_0_100(ms), _volume_load_score_0_100(nu, tasks_total)))
+
+
+def _sqlite_speed_probe_html(session) -> tuple[str, dict]:
+    """
+    Красивый блок: микро-замер латентности SQLite при открытии экрана, busy_timeout,
+    пик суммы шагов с момента запуска бота (обновляется при каждом открытии админом этого экрана).
+    Возвращает (HTML, словарь метрик для блока PostgreSQL).
+    """
+    global _db_probe_peak_total_ms, _db_probe_peak_epoch
+
+    probes = [
+        ("ping", "SELECT 1"),
+        ("users", "SELECT COUNT(*) FROM users"),
+        ("tasks", "SELECT COUNT(*) FROM tasks"),
+        ("team_tasks", "SELECT COUNT(*) FROM team_tasks"),
+        ("files", "SELECT COUNT(*) FROM files"),
+    ]
+    label_ru = {
+        "ping": "проверка связи",
+        "users": "таблица users",
+        "tasks": "таблица tasks",
+        "team_tasks": "таблица team_tasks",
+        "files": "таблица files",
+    }
+
+    rows_ms: list[tuple[str, float]] = []
+    probe_counts: dict[str, int] = {}
+    total_ms = 0.0
+    for key, sql in probes:
+        t0 = time.perf_counter()
+        val = session.execute(text(sql)).scalar()
+        ms = (time.perf_counter() - t0) * 1000
+        rows_ms.append((key, ms))
+        total_ms += ms
+        if key != "ping" and val is not None:
+            try:
+                probe_counts[key] = int(val)
+            except (TypeError, ValueError):
+                pass
+
+    nu = probe_counts.get("users", 0)
+    nt = probe_counts.get("tasks", 0)
+    ntt = probe_counts.get("team_tasks", 0)
+    tasks_total = nt + ntt
+
+    with _db_probe_lock:
+        if total_ms > _db_probe_peak_total_ms:
+            _db_probe_peak_total_ms = total_ms
+            _db_probe_peak_epoch = time.time()
+        peak_total = _db_probe_peak_total_ms
+        peak_when = _db_probe_peak_epoch
+
+    try:
+        busy_raw = session.execute(text("PRAGMA busy_timeout")).scalar()
+        busy_disp = str(int(busy_raw)) if busy_raw is not None else "—"
+    except Exception:
+        busy_disp = "—"
+
+    if total_ms < 12.0:
+        tier = "⚡ Отклик: лёгкий"
+    elif total_ms < 40.0:
+        tier = "✅ Отклик: в норме"
+    elif total_ms < 150.0:
+        tier = "🟡 Отклик: заметная задержка"
+    else:
+        tier = "🔴 Отклик: тяжёлый"
+
+    w = 24
+    pre_lines = []
+    for key, ms in rows_ms:
+        lab = label_ru.get(key, key)
+        pre_lines.append(f"{lab:<{w}}{ms:>8.2f} ms")
+    pre_lines.append("─" * (w + 10))
+    pre_lines.append(f"{'итого (сумма шагов)':<{w}}{total_ms:>8.2f} ms")
+    pre_body = html.escape("\n".join(pre_lines))
+
+    peak_date = ""
+    if peak_when:
+        peak_date = datetime.fromtimestamp(peak_when).strftime("%d.%m.%Y %H:%M")
+
+    load_score = _combined_db_load_0_100(total_ms, peak_total, nu, tasks_total)
+    lat_s = _latency_load_score_0_100(max(total_ms, peak_total))
+    vol_s = _volume_load_score_0_100(nu, tasks_total)
+    # 10 клеток: «доля» балла с округлением вверх, чтобы малые значения (1–10) не давали пустую полосу
+    cells = 10
+    filled = min(cells, max(0, (load_score * cells + 99) // 100))
+    bar_mini = "▓" * filled + "░" * (cells - filled)
+    pct = min(100, max(0, int(load_score)))
+
+    if load_score < 70:
+        zone = "🟢 Зона: норма (&lt;70)"
+    elif load_score < 90:
+        zone = "🟡 Зона: внимание (70–89)"
+    else:
+        zone = "🔴 Зона: риск (90+)"
+
+    scale_block = (
+        "\n<b>📈 Нагрузка 0–100</b>\n"
+        f"<code>{load_score}</code>/<code>100</code> (~{pct}%) · "
+        f"задержка <code>{lat_s}</code> · объём <code>{vol_s}</code> → <code>max</code>\n"
+        f"<pre>{html.escape(bar_mini)}</pre>"
+        f"<code>▓</code> <code>{filled}</code>/<code>{cells}</code> (шаг 10%, округл. вверх)\n"
+        f"{zone}\n"
+        "<code>0–69</code> · <code>70–89</code> · <code>90–100</code>"
+    )
+
+    metrics = {
+        "total_ms": total_ms,
+        "peak_total": peak_total,
+        "peak_when": peak_when,
+        "load_score": load_score,
+        "nu": nu,
+        "tasks_total": tasks_total,
+        "busy_disp": busy_disp,
+    }
+
+    return (
+        "📊 <b>SQLite</b> <i>(замер при открытии)</i>\n"
+        f"<pre>{pre_body}</pre>\n"
+        "<b>Сводка</b>\n"
+        f"<code>busy_timeout</code> <code>{html.escape(busy_disp)}</code> ms\n"
+        f"<code>сумма</code> <code>{total_ms:.2f}</code> ms · <code>пик</code> <code>{peak_total:.2f}</code> ms"
+        + (f" · <i>{html.escape(peak_date)}</i>" if peak_date else "")
+        + "\n"
+        f"{tier}\n"
+        + scale_block
+        + "\n<i>Пик — только по открытиям этого экрана.</i>",
+        metrics,
+    )
+
+
+def _postgres_migration_readiness_html(session, db_probe: dict) -> str:
+    """Объём данных в БД и ориентир по PostgreSQL с привязкой к цифрам этого экрана."""
+    nu = session.query(User).count()
+    ns = session.query(Subject).count()
+    nt = session.query(Task).count()
+    ntt = session.query(TeamTask).count()
+    nteams = session.query(Team).count()
+    nf_meta = session.query(File).count()
+    n_assoc = session.execute(text("SELECT COUNT(*) FROM user_team_association")).scalar() or 0
+    tasks_total = nt + ntt
+
+    total_ms = float(db_probe.get("total_ms") or 0.0)
+    peak_ms = float(db_probe.get("peak_total") or 0.0)
+    load_score = int(db_probe.get("load_score") or 0)
+    busy_disp = str(db_probe.get("busy_disp") or "—")
+
+    try:
+        row = session.execute(text("PRAGMA journal_mode")).fetchone()
+        journal_mode = (row[0] if row else None) or "—"
+    except Exception:
+        journal_mode = "—"
+
+    if nu > 3000 or tasks_total > 80000:
+        verdict = "🟠 Много данных — при конкурирующих записях разумно заранее планировать PostgreSQL."
+    elif nu > 400 or tasks_total > 8000:
+        verdict = "🟡 Средний объём — при росте нагрузки ориентируйтесь на пороги ниже."
+    else:
+        verdict = "🟢 Мало данных — при «зелёных» цифрах ниже SQLite обычно достаточно."
+
+    jm = html.escape(str(journal_mode))
+    busy_esc = html.escape(busy_disp)
+
+    when_lines = [
+        "<b>Ориентиры PostgreSQL</b> <i>(логов сервера в боте нет)</i>",
+        "",
+        "<b>Замер</b>",
+        f"<code>{total_ms:.2f}</code> ms · пик <code>{peak_ms:.2f}</code> · "
+        f"<code>busy_timeout</code> <code>{busy_esc}</code>\n"
+        "сумма: <code>&lt;12</code> ок · <code>12–40</code> норма · "
+        "<code>40–150</code> осторожно · <code>≥150</code> → Postgres",
+        "",
+        "<b>Балл</b>",
+        f"<code>{load_score}</code>/100 · <code>≥70</code> контроль · <code>≥90</code> Postgres в приоритете",
+        "",
+        "<b>Объём ↔ шкала</b>",
+        "пороги <code>400</code>/<code>8000</code>, верх <code>3000</code>/<code>80000</code> · "
+        f"факт <code>{nu}</code> / <code>{tasks_total}</code>",
+        "",
+        f"<i>{verdict}</i>",
+    ]
+
+    inv_raw = "\n".join(
+        [
+            f"{'пользователи':<14} {nu}",
+            f"{'предметы':<14} {ns}",
+            f"{'работы':<14} {nt} + команд. {ntt} = {tasks_total}",
+            f"{'бригады':<14} {nteams}",
+            f"{'связи бригад':<14} {n_assoc}",
+            f"{'файлы (записи)':<14} {nf_meta}",
+        ]
+    )
+    inv_pre = html.escape(inv_raw)
+
+    return (
+        "🗄 <b>PostgreSQL</b>\n"
+        f"<pre>{inv_pre}</pre>\n"
+        f"<code>journal_mode</code> <code>{jm}</code>\n\n"
+        + "\n".join(when_lines)
+    )
 
 
 def _active_user_internal_ids(session, since: datetime) -> set:
@@ -78,6 +306,26 @@ def _active_user_internal_ids(session, since: datetime) -> set:
         for (uid,) in session.query(User.id).filter(User.telegram_id.in_(tgs)).all():
             ids.add(uid)
     return ids
+
+
+def _split_long_stats_message(text: str, max_chunk: int = 3900) -> list[str]:
+    """Разбить длинный HTML-отчёт по границам строк, чтобы уложиться в лимит Telegram (~4096)."""
+    if len(text) <= max_chunk:
+        return [text]
+    out: list[str] = []
+    rest = text
+    while rest:
+        if len(rest) <= max_chunk:
+            out.append(rest)
+            break
+        cut = rest.rfind("\n\n", 0, max_chunk)
+        if cut < max_chunk // 2:
+            cut = rest.rfind("\n", 0, max_chunk)
+        if cut < max_chunk // 2:
+            cut = max_chunk
+        out.append(rest[:cut])
+        rest = rest[cut:].lstrip("\n")
+    return out
 
 
 def _build_extended_stats_html(session) -> str:
@@ -149,23 +397,10 @@ def _build_extended_stats_html(session) -> str:
     ttc = dict(session.query(TeamTask.status, func.count(TeamTask.id)).group_by(TeamTask.status).all())
     ttot2 = sum(ttc.values()) or 1
 
-    bytes_sum = session.query(func.coalesce(func.sum(File.file_size), 0)).scalar() or 0
-    subj_rows = (
-        session.query(Subject.name, func.count(File.id))
-        .join(File, File.subject_id == Subject.id)
-        .group_by(Subject.id)
-        .order_by(func.count(File.id).desc())
-        .limit(3)
-        .all()
-    )
-    team_rows = (
-        session.query(Team.name, func.count(File.id))
-        .join(File, File.team_id == Team.id)
-        .group_by(Team.id)
-        .order_by(func.count(File.id).desc())
-        .limit(3)
-        .all()
-    )
+    bytes_sum = session.query(func.coalesce(func.sum(func.coalesce(File.file_size, 0)), 0)).scalar()
+    if bytes_sum is None:
+        bytes_sum = 0
+
     mem_subq = (
         session.query(
             user_team_association.c.team_id,
@@ -178,161 +413,131 @@ def _build_extended_stats_html(session) -> str:
     avg_sz_f = float(avg_sz) if avg_sz is not None else 0.0
     open_tt = session.query(TeamTask).filter(TeamTask.status.in_(("not_done", "not_submitted"))).count()
 
-    poll_camps = (
-        session.query(BroadcastCampaign)
-        .filter_by(kind="poll")
-        .order_by(BroadcastCampaign.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    n_subjects = session.query(Subject).count()
+    n_tasks = session.query(Task).count()
+    n_team_tasks_total = session.query(TeamTask).count()
+    n_files_total = session.query(File).count()
+    n_teams_total = session.query(Team).count()
+    n_broadcasts_total = session.query(BroadcastCampaign).count()
 
-    deltas: list[float] = []
-    for cid, fv in (
-        session.query(PollVote.campaign_id, func.min(PollVote.updated_at)).group_by(PollVote.campaign_id).all()
-    ):
-        camp = session.query(BroadcastCampaign).filter_by(id=cid).first()
-        if camp and camp.created_at and fv:
-            deltas.append((fv - camp.created_at).total_seconds())
+    webapp_ever = session.query(User).filter(User.webapp_last_seen_at.isnot(None)).count()
+    webapp_7d = session.query(User).filter(User.webapp_last_seen_at >= d7).count()
+    webapp_30d = session.query(User).filter(User.webapp_last_seen_at >= d30).count()
+    never_web = session.query(User).filter(User.webapp_last_seen_at.is_(None)).count()
 
-    rev = _git_revision_short()
-
-    # ----- A: продукт и срез -----
+    # ----- Отчёт: понятные названия, блоки по разделам -----
     lines.append("📑 <b>Расширенная статистика</b>")
     lines.append(
-        "<i>Бот учёта работ, файлов, бригад и рассылок. Цифры — из нашей БД, не из Telegram Analytics.</i>\n"
+        "📍 <b>Где смотреть:</b> команда <code>/admin</code> → кнопка «📊 Статистика» → "
+        "«📑 Расширенная статистика»."
     )
-    lines.append("🏷️ <b>Продукт и срез</b>")
-    lines.append("· Назначение: учёт заданий, материалов, командных работ и опросов для аудитории.")
-    lines.append(f'· Версия развёртывания: <code>{html.escape(rev)}</code> <i>(метка сборки; не «релиз» в магазине)</i>')
-    lines.append(f"· Дата среза данных: <b>{html.escape(format_datetime_msk(now))}</b>\n")
+    lines.append(
+        "<i>Источник данных — база SQLite бота. Это не встроенная аналитика Telegram "
+        "и не счётчики сайта извне.</i>"
+    )
 
-    # ----- B: масштаб -----
-    lines.append("📈 <b>Масштаб аудитории</b>")
-    lines.append(f"· Пользователей в базе: <b>{total_users}</b> (🟢 не заблокировали бота: {unblocked} · 🔴 заблокировали: {blocked})")
-    lines.append(f"· Новые регистрации: за 7 дней — {nu7}, за 30 дней — {nu30}")
     lines.append("")
-    lines.append("🔔 <b>Активность (прокси-метрика)</b>")
-    lines.append(
-        "<i>Уникальные пользователи с действием в боте за период: файлы, работы, голоса в опросах. "
-        "Это не DAU/WAU/MAU из Telegram.</i>"
-    )
-    lines.append(f"· За 24 часа: <b>{dau}</b>")
-    lines.append(f"· За 7 дней: <b>{wau}</b>")
-    lines.append(f"· За 30 дней: <b>{mau}</b>")
-    lines.append(f"· Без действий 30+ дней (среди не заблокированных): <b>{inactive}</b>\n")
+    lines.append("🕐 <b>Срез отчёта</b>")
+    msk_now = (now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now).astimezone(MSK)
+    lines.append(f"• Дата по Москве: <b>{msk_now.strftime('%d.%m.%Y')}</b>")
+    lines.append(f"• Время по Москве: <b>{msk_now.strftime('%H:%M')}</b> МСК")
 
-    lines.append("📚 <b>Контент и объём данных</b>")
-    lines.append(
-        f"· Предметов: {session.query(Subject).count()} · индивидуальных работ: {session.query(Task).count()} · "
-        f"командных работ: {session.query(TeamTask).count()}"
-    )
-    lines.append(f"· Файлов загружено: {session.query(File).count()} · бригад: {session.query(Team).count()}")
-    lines.append(f"· Рассылок всего: {session.query(BroadcastCampaign).count()}\n")
+    lines.append("")
+    lines.append("👤 <b>Пользователи</b>")
+    lines.append(f"• Всего пользователей: <b>{total_users}</b>")
+    lines.append(f"• Активные (ботом пользуются, не заблокировали): <b>{unblocked}</b>")
+    lines.append(f"• Не активные (заблокировали бота): <b>{blocked}</b>")
+    lines.append(f"• Новые за 7 дней: <b>{nu7}</b>")
+    lines.append(f"• Новые за 30 дней: <b>{nu30}</b>")
 
-    # ----- C: надёжность коммуникаций -----
-    lines.append("✅ <b>Рассылки и доставка</b>")
+    lines.append("")
+    lines.append("🤖 <b>Активность в Telegram-боте</b>")
+    lines.append(f"• За последние сутки: <b>{dau}</b> человек")
+    lines.append(f"• За последние 7 дней: <b>{wau}</b> человек")
+    lines.append(f"• За последние 30 дней: <b>{mau}</b> человек")
+    lines.append(
+        f"• Среди тех, кто не блокировал бота, без таких действий уже больше 30 дней: <b>{inactive}</b> человек"
+    )
+
+    lines.append("")
+    lines.append("🌐 <b>Веб (сайт / приложение)</b>")
+    lines.append(f"• Хотя бы раз обращались к веб-API: <b>{webapp_ever}</b> человек")
+    lines.append(f"• Активность за последние 7 дней: <b>{webapp_7d}</b> человек")
+    lines.append(f"• Активность за последние 30 дней: <b>{webapp_30d}</b> человек")
+    lines.append(f"• Веб-API по нашим данным не использовали: <b>{never_web}</b> человек")
+
+    lines.append("")
+    lines.append("📚 <b>Сколько всего данных в системе</b>")
+    lines.append(f"• Предметов: <b>{n_subjects}</b>")
+    lines.append(f"• Индивидуальных заданий: <b>{n_tasks}</b>")
+    lines.append(f"• Командных заданий: <b>{n_team_tasks_total}</b>")
+    lines.append(f"• Загруженных файлов (записей): <b>{n_files_total}</b>")
+    lines.append(f"• Бригад: <b>{n_teams_total}</b>")
+    lines.append(f"• Рассылок (кампаний): <b>{n_broadcasts_total}</b>")
+
     camps = session.query(BroadcastCampaign).order_by(BroadcastCampaign.created_at.desc()).limit(8).all()
+    lines.append("")
+    lines.append("📮 <b>Рассылки — последние 8 кампаний</b>")
+    lines.append("<i>«Успешно» — сколько сообщений реально ушло в Telegram без ошибки отправки.</i>")
     if camps:
         for c in camps:
             tot = c.sent_ok + c.sent_fail
             pct = int(100 * c.sent_ok / tot) if tot else 0
-            kind_emoji = "📊 " if c.kind == "poll" else "✉️ "
-            lines.append(f"· {kind_emoji}Кампания #{c.id}: успешно {c.sent_ok}/{tot} ({pct}%)")
-    else:
-        lines.append("· Кампаний пока нет")
-
-    if poll_camps:
-        lines.append("")
-        lines.append("🗳️ <b>Опросы (детализация)</b>")
-        lines.append("<i>Доставлено — число экземпляров в чатах; проголосовало — уникальные пользователи.</i>")
-        for c in poll_camps:
-            inst = session.query(BroadcastPollInstance).filter_by(campaign_id=c.id).count()
-            voters = (
-                session.query(PollVote.voter_telegram_id)
-                .filter_by(campaign_id=c.id)
-                .distinct()
-                .count()
+            kind_ru = "опрос" if c.kind == "poll" else "текст"
+            lines.append(
+                f"• Кампания №{c.id} ({kind_ru}): успешно <b>{c.sent_ok}</b> из <b>{tot}</b> "
+                f"(<b>{pct}%</b>)"
             )
-            lines.append(f"· #{c.id}: доставлено ~{inst} · голосов от пользователей: {voters}")
-
-    if deltas:
-        avg_sec = sum(deltas) / len(deltas)
-        lines.append(
-            f"\n⏱️ Среднее до первого учтённого голоса: <b>{avg_sec / 60:.1f} мин</b> (по {len(deltas)} камп.)"
-        )
     else:
-        lines.append("\n⏱️ До первого голоса: — (голосов ещё не было)")
+        lines.append("• Кампаний пока нет.")
 
     lines.append("")
-    lines.append("🖥️ <b>Логи и доступность API</b>")
-    lines.append("· Структурированный журнал ошибок в БД не ведётся.")
-    if os.path.isfile(_LOG_PATH):
-        lm = os.path.getsize(_LOG_PATH) / (1024 * 1024)
-        lines.append(f"· Размер <code>bot.log</code> на сервере: {lm:.2f} MB")
-    else:
-        lines.append("· Файл <code>bot.log</code> не найден")
-    lines.append("· Uptime и средняя задержка Telegram здесь <b>не измерялись</b>.\n")
-
-    # ----- D: методология -----
-    lines.append("ℹ️ <b>Как читать этот отчёт</b>")
-    lines.append("· «Активность» — наши эвенты в боте, не охват канала и не статистика Telegram.")
-    lines.append("· Регистрация — дата первого известного нам входа (/start или оценка в БД).")
-    lines.append("· Доля успешных рассылок — ответ API Telegram при отправке; не гарантирует прочтение.")
-    lines.append("· Обращения в поддержку в БД не агрегируются.\n")
-
-    # ----- E: сценарные и визуальные детали -----
-    lines.append("📊 <b>Работы по статусам</b>")
-    lines.append("<b>Индивидуальные</b>")
+    lines.append("📝 <b>Индивидуальные задания — по статусам</b>")
     for st, label in (
-        ("not_done", "не выполнена"),
-        ("not_submitted", "не сдана"),
-        ("submitted", "сдана"),
+        ("not_done", "Не выполнено"),
+        ("not_submitted", "Не сдано"),
+        ("submitted", "Сдано"),
     ):
         n = tc.get(st, 0)
-        lines.append(f"· {label}: {n} ({round(100 * n / ttot, 1)}%)")
-    lines.append("<b>Командные</b>")
+        lines.append(f"• {label}: <b>{n}</b> ({round(100 * n / ttot, 1)}%)")
+
+    lines.append("")
+    lines.append("🤝 <b>Командные задания — по статусам</b>")
     for st, label in (
-        ("not_done", "не выполнена"),
-        ("not_submitted", "не сдана"),
-        ("submitted", "сдана"),
+        ("not_done", "Не выполнено"),
+        ("not_submitted", "Не сдано"),
+        ("submitted", "Сдано"),
     ):
         n = ttc.get(st, 0)
-        lines.append(f"· {label}: {n} ({round(100 * n / ttot2, 1)}%)")
+        lines.append(f"• {label}: <b>{n}</b> ({round(100 * n / ttot2, 1)}%)")
 
-    lines.append("\n📎 <b>Файлы</b>")
-    lines.append(f"· Суммарный объём (известен): {bytes_sum / (1024 * 1024):.2f} MB")
-    if subj_rows:
-        lines.append(
-            "· Топ предметов по файлам: "
-            + ", ".join(f"{html.escape(n[:24])} ({c})" for n, c in subj_rows)
-        )
-    else:
-        lines.append("· Топ предметов: —")
-    if team_rows:
-        lines.append(
-            "· Топ бригад по файлам: "
-            + ", ".join(f"{html.escape(n[:24])} ({c})" for n, c in team_rows)
-        )
-    else:
-        lines.append("· Топ бригад: —")
-
-    lines.append("\n👥 <b>Бригады</b>")
-    lines.append(f"· Среднее число участников в бригаде: {avg_sz_f:.1f}")
-    lines.append(f"· Командных работ «в работе» (не выполнена / не сдана): {open_tt}")
-
-    lines.append("\n🕐 <b>Ритм активности</b> <i>(задачи + файлы, 90 дней)</i>")
-    lines.append(f"· Часы суток (топ-3): {h_s}")
-    lines.append(f"· Дни недели (топ-3): {d_s}")
-
-    lines.append("\n💬 <b>Поддержка</b>")
-    lines.append("· Тикеты в БД не хранятся — отдельной метрики обращений нет.")
-
-    lines.append("\n🔧 <b>Технический снимок БД</b>")
+    lines.append("")
+    lines.append("📎 <b>Файлы</b>")
     lines.append(
-        f"· Строки: users {total_users}, tasks {session.query(Task).count()}, "
-        f"team_tasks {session.query(TeamTask).count()}, files {session.query(File).count()}, "
-        f"broadcasts {session.query(BroadcastCampaign).count()}"
+        f"• Суммарный размер всех файлов (сумма полей размера по всем записям): "
+        f"<b>{bytes_sum / (1024 * 1024):.2f}</b> МБ"
     )
+
+    lines.append("")
+    lines.append("🛡️ <b>Бригады</b>")
+    lines.append(f"• В среднем человек в одной бригаде: <b>{avg_sz_f:.1f}</b>")
+    lines.append(
+        f"• Командных заданий в работе (статусы «не выполнено» или «не сдано»): <b>{open_tt}</b>"
+    )
+
+    lines.append("")
+    lines.append("📈 <b>Когда чаще всего создают задания и грузят файлы</b>")
+    lines.append("<i>Учитываются только последние 90 дней, индивидуальные задания и файлы.</i>")
+    lines.append(f"• Три самых активных часа суток: {h_s}")
+    lines.append(f"• Три самых активных дня недели: {d_s}")
+
+    lines.append("")
+    lines.append("🔢 <b>Снимок таблиц (число строк)</b>")
+    lines.append(f"• Пользователи: <b>{total_users}</b>")
+    lines.append(f"• Индивидуальные задания: <b>{n_tasks}</b>")
+    lines.append(f"• Командные задания: <b>{n_team_tasks_total}</b>")
+    lines.append(f"• Файлы: <b>{n_files_total}</b>")
+    lines.append(f"• Рассылки: <b>{n_broadcasts_total}</b>")
 
     return "\n".join(lines)
 
@@ -353,10 +558,17 @@ def is_admin(user_id: int) -> bool:
 # Время запуска (будет установлено из main.py)
 start_time = time.time()
 
+# Замеры SQLite при открытии «Системная информация» (пик — максимум суммы шагов с запуска процесса)
+_db_probe_lock = Lock()
+_db_probe_peak_total_ms: float = 0.0
+_db_probe_peak_epoch: float = 0.0
+
 # Состояния для рассылки
 class BroadcastStates(StatesGroup):
     waiting_for_message = State()
     waiting_for_user_id = State()
+    waiting_for_pin_text = State()
+    waiting_for_pin_duration = State()
 
 
 class AdminUserLookupStates(StatesGroup):
@@ -476,6 +688,352 @@ async def _broadcast_deliver_to_chat(
     )
 
 
+_BROADCAST_PIN_DATA_KEYS = ("broadcast_pin_enabled", "broadcast_pin_custom_text", "broadcast_pin_ttl_sec")
+
+
+async def _clear_broadcast_fsm_keep_pin(state: FSMContext) -> None:
+    """Сбросить FSM рассылки, но сохранить настройки закрепа для следующих отправок."""
+    data = await state.get_data()
+    snap = {k: data[k] for k in _BROADCAST_PIN_DATA_KEYS if k in data}
+    await state.clear()
+    if snap:
+        await state.update_data(**snap)
+
+
+def _telegram_err_text(exc: Exception) -> str:
+    s = str(exc).strip()
+    return s[:400] if s else type(exc).__name__
+
+
+async def _maybe_pin_broadcast_message(chat_id: int, sent: types.Message, do_pin: bool) -> Optional[str]:
+    """Закрепить доставленное сообщение у получателя. None — успех, иначе текст ошибки."""
+    if not do_pin:
+        return None
+    mid = getattr(sent, "message_id", None)
+    if mid is None:
+        return "нет message_id у сообщения"
+    kwargs: dict = {
+        "chat_id": chat_id,
+        "message_id": mid,
+        "disable_notification": True,
+    }
+    tid = getattr(sent, "message_thread_id", None)
+    if tid is not None:
+        kwargs["message_thread_id"] = tid
+    last_err = "неизвестная ошибка"
+    for attempt in range(2):
+        try:
+            await bot.pin_chat_message(**kwargs)
+            return None
+        except TelegramBadRequest as e:
+            last_err = _telegram_err_text(e)
+            logger.warning(
+                "Рассылка: pin_chat_message chat_id=%s msg_id=%s attempt=%s: %s",
+                chat_id,
+                mid,
+                attempt + 1,
+                e,
+            )
+            if attempt == 0:
+                await asyncio.sleep(0.12)
+    return last_err
+
+
+async def _schedule_unpin_broadcast_message(chat_id: int, message_id: int, delay_sec: float) -> None:
+    """Снять закрепление у получателя через delay_sec (бот сам закреплял)."""
+    if delay_sec <= 0:
+        return
+    try:
+        await asyncio.sleep(delay_sec)
+        await bot.unpin_chat_message(chat_id=chat_id, message_id=message_id)
+    except TelegramBadRequest as e:
+        logger.debug("Авто-открепление рассылки chat=%s msg=%s: %s", chat_id, message_id, e)
+
+
+async def _push_pin_text_to_recipient_chat(
+    chat_id: int,
+    text: str,
+    ttl_sec: int,
+    reply_markup: InlineKeyboardMarkup,
+) -> tuple[bool, Optional[str]]:
+    """Отправить текст закрепа в чат пользователя и закрепить. (успех, ошибка)."""
+    trimmed = (text or "").strip()
+    if not trimmed:
+        return False, "пустой текст"
+    try:
+        pin_msg = await bot.send_message(
+            chat_id=chat_id,
+            text=trimmed[:4096],
+            reply_markup=reply_markup,
+        )
+    except TelegramBadRequest as e:
+        err = _telegram_err_text(e)
+        logger.warning(
+            "Закреп: не удалось отправить текст в chat_id=%s: %s",
+            chat_id,
+            e,
+        )
+        return False, err
+    except Exception as e:
+        logger.warning(
+            "Закреп: не удалось отправить текст в chat_id=%s: %s",
+            chat_id,
+            e,
+        )
+        return False, _telegram_err_text(e)
+
+    pin_err = await _maybe_pin_broadcast_message(chat_id, pin_msg, True)
+    mid = getattr(pin_msg, "message_id", None)
+    if pin_err is None and ttl_sec > 0 and mid is not None:
+        asyncio.create_task(_schedule_unpin_broadcast_message(chat_id, mid, float(ttl_sec)))
+    if pin_err is not None:
+        return False, pin_err
+    return True, None
+
+
+async def _mass_pin_push_to_users_background(
+    text: str,
+    ttl_sec: int,
+    reply_markup: InlineKeyboardMarkup,
+    admin_chat_id: int,
+    admin_thread_id: Optional[int],
+) -> None:
+    """Разослать закреп всем незаблокированным пользователям (включая админа в базе); итог — сообщение админу."""
+    session = SessionLocal()
+    try:
+        users = session.query(User).filter_by(is_blocked=False).all()
+    finally:
+        session.close()
+
+    n_total = len(users)
+    ok = 0
+    fail = 0
+    sample: Optional[str] = None
+    for u in users:
+        uid = int(u.telegram_id)
+        try:
+            good, err = await _push_pin_text_to_recipient_chat(uid, text, ttl_sec, reply_markup)
+        except Exception as e:
+            good = False
+            err = _telegram_err_text(e)
+            logger.exception("Закреп: неожиданная ошибка для chat_id=%s", uid)
+        if good:
+            ok += 1
+        else:
+            fail += 1
+            if sample is None and err:
+                sample = err
+        await asyncio.sleep(0.08)
+
+    _append_broadcast_pin_log(text, ttl_sec, ok, fail)
+
+    lines = [
+        "<b>📌 Закреп у пользователей</b>",
+        f"👥 Получателей в базе (не заблокировали бота): {n_total}",
+        f"✅ Доставлено и закреплено: {ok}",
+        f"⚠️ Не удалось: {fail}",
+    ]
+    if n_total == 0:
+        lines.append(
+            "\n<i>Нет активных пользователей в базе.</i>"
+        )
+    if sample:
+        lines.append(f"\n<i>{html.escape(sample)}</i>")
+    body = "\n".join(lines)
+    summary_kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+        ]
+    )
+    try:
+        send_kw: dict = {
+            "chat_id": admin_chat_id,
+            "text": body,
+            "parse_mode": "HTML",
+            "reply_markup": summary_kb,
+        }
+        if admin_thread_id is not None:
+            send_kw["message_thread_id"] = admin_thread_id
+        await bot.send_message(**send_kw)
+    except Exception:
+        logger.exception("Не удалось отправить итог массового закрепа админу")
+
+
+def _broadcast_pin_ttl_ru(ttl_sec: int) -> str:
+    if ttl_sec <= 0:
+        return "бессрочно"
+    if ttl_sec == 3600:
+        return "1 ч"
+    if ttl_sec == 21600:
+        return "6 ч"
+    if ttl_sec == 86400:
+        return "24 ч"
+    return f"{ttl_sec // 3600} ч"
+
+
+_BROADCAST_PIN_SETTINGS_ID = 1
+
+
+def _load_broadcast_pin_settings_row() -> Optional[BroadcastPinSettings]:
+    session = SessionLocal()
+    try:
+        return session.get(BroadcastPinSettings, _BROADCAST_PIN_SETTINGS_ID)
+    finally:
+        session.close()
+
+
+def _persist_broadcast_pin_settings_to_db(enabled: bool, pin_text: Optional[str], ttl_sec: int) -> None:
+    session = SessionLocal()
+    try:
+        row = session.get(BroadcastPinSettings, _BROADCAST_PIN_SETTINGS_ID)
+        if row is None:
+            row = BroadcastPinSettings(id=_BROADCAST_PIN_SETTINGS_ID)
+        row.enabled = bool(enabled)
+        t = (pin_text or "").strip()
+        row.pin_text = t if t else None
+        row.ttl_sec = int(ttl_sec)
+        row.updated_at = datetime.utcnow()
+        session.add(row)
+        session.commit()
+    except Exception:
+        logger.exception("Не удалось сохранить настройки закрепа в БД")
+        session.rollback()
+    finally:
+        session.close()
+
+
+def _append_broadcast_pin_log(preview: str, ttl_sec: int, ok: int, fail: int) -> None:
+    session = SessionLocal()
+    try:
+        pv = (preview or "").strip()[:600]
+        session.add(
+            BroadcastPinLog(
+                pin_text_preview=pv or None,
+                ttl_sec=int(ttl_sec),
+                recipients_ok=int(ok),
+                recipients_fail=int(fail),
+            )
+        )
+        session.commit()
+    except Exception:
+        logger.exception("Не удалось записать журнал закрепа")
+        session.rollback()
+    finally:
+        session.close()
+
+
+def _load_broadcast_pin_log_recent(limit: int = 15) -> list:
+    session = SessionLocal()
+    try:
+        return (
+            session.query(BroadcastPinLog)
+            .order_by(BroadcastPinLog.id.desc())
+            .limit(limit)
+            .all()
+        )
+    finally:
+        session.close()
+
+
+async def hydrate_broadcast_pin_from_db(state: FSMContext) -> None:
+    """Подтянуть настройки закрепа из БД в FSM (переживают /start)."""
+    row = _load_broadcast_pin_settings_row()
+    if row is None:
+        return
+    await state.update_data(
+        broadcast_pin_enabled=bool(row.enabled),
+        broadcast_pin_custom_text=(row.pin_text or "").strip(),
+        broadcast_pin_ttl_sec=int(row.ttl_sec or 0),
+    )
+
+
+def _broadcast_pin_menu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📌 Закрепить", callback_data="admin_broadcast_pin_setup"),
+                InlineKeyboardButton(text="📍 Открепить", callback_data="admin_broadcast_pin_unpin"),
+            ],
+            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")],
+        ]
+    )
+
+
+def _broadcast_pin_duration_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="1 ч", callback_data="admin_broadcast_pin_dur_3600"),
+                InlineKeyboardButton(text="6 ч", callback_data="admin_broadcast_pin_dur_21600"),
+                InlineKeyboardButton(text="24 ч", callback_data="admin_broadcast_pin_dur_86400"),
+            ],
+            [InlineKeyboardButton(text="♾ Бессрочно", callback_data="admin_broadcast_pin_dur_0")],
+            [InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
+        ]
+    )
+
+
+async def _broadcast_pin_menu_html(state: FSMContext) -> str:
+    db_row = _load_broadcast_pin_settings_row()
+    enabled = bool(db_row.enabled) if db_row else False
+    txt = (db_row.pin_text or "").strip() if db_row else ""
+    ttl = int(db_row.ttl_sec or 0) if db_row else 0
+
+    data = await state.get_data()
+    if not txt:
+        txt = (data.get("broadcast_pin_custom_text") or "").strip()
+        if txt:
+            enabled = bool(data.get("broadcast_pin_enabled"))
+            ttl = int(data.get("broadcast_pin_ttl_sec") or ttl)
+
+    parts: List[str] = ["<b>📌 Закрепление</b>", ""]
+    if enabled and txt:
+        preview = html.escape(txt[:200]) + ("…" if len(txt) > 200 else "")
+        parts.append(f"✓ Вкл · {_broadcast_pin_ttl_ru(ttl)}\n<code>{preview}</code>")
+    else:
+        parts.append("<i>Активный текст в настройках не задан.</i>")
+
+    logs = _load_broadcast_pin_log_recent(15)
+    if logs:
+        parts.append("")
+        parts.append("<b>Отправки закрепа пользователям:</b>")
+        for log in logs:
+            dt = format_datetime_msk(log.created_at) if log.created_at else "—"
+            pv_raw = (log.pin_text_preview or "").strip()
+            pe = html.escape(pv_raw[:100]) + ("…" if len(pv_raw) > 100 else "")
+            parts.append(
+                f"• {html.escape(dt)} · {_broadcast_pin_ttl_ru(int(log.ttl_sec or 0))} · "
+                f"✓{log.recipients_ok} · ✗{log.recipients_fail}\n  <code>{pe or '—'}</code>"
+            )
+
+    parts.append(
+        "\n<i>После выбора срока текст рассылается всем пользователям бота (не заблокировавшим бота). "
+        "Настройки и список отправок хранятся в базе и остаются после /start.</i>"
+    )
+    body = "\n".join(parts)
+    if len(body) > 4000:
+        body = body[:3980] + "\n\n<i>… обрезано (лимит Telegram).</i>"
+    return body
+
+
+async def _render_broadcast_pin_menu_msg(message: types.Message, state: FSMContext) -> None:
+    await message.edit_text(
+        await _broadcast_pin_menu_html(state),
+        parse_mode="HTML",
+        reply_markup=_broadcast_pin_menu_keyboard(),
+    )
+
+
+async def _render_broadcast_pin_menu_chat(chat_id: int, message_id: int, state: FSMContext) -> None:
+    await bot.edit_message_text(
+        chat_id=chat_id,
+        message_id=message_id,
+        text=await _broadcast_pin_menu_html(state),
+        parse_mode="HTML",
+        reply_markup=_broadcast_pin_menu_keyboard(),
+    )
+
+
 def _campaign_content_summary(msg: types.Message) -> str:
     """Краткое описание содержимого рассылки для журнала."""
     if msg.poll is not None:
@@ -544,11 +1102,10 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     buttons = []
     
     for user in users:
-        username = user.username or f"id{user.telegram_id}"
-        mark = "🔴" if user.is_blocked else "🟢"
-        status_short = "не активен" if user.is_blocked else "активен"
+        display = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
+        mark = "❌" if user.is_blocked else "🟢"
         buttons.append([InlineKeyboardButton(
-            text=f"{mark} {username} · {status_short}",
+            text=f"{mark} {display}",
             callback_data=f"user_actions_{user.telegram_id}"
         )])
     
@@ -589,7 +1146,7 @@ async def admin_command(message: types.Message, state: FSMContext):
         await state.clear()
 
     await message.answer(
-        "👑 <b>Админ-панель</b>\n\nВыберите действие:",
+        "👑 <b>Админ-панель</b>",
         parse_mode="HTML",
         reply_markup=get_admin_main_keyboard()
     )
@@ -608,7 +1165,7 @@ async def admin_menu(callback: types.CallbackQuery, state: FSMContext):
 
     clear_main_menu_message_id(callback.from_user.id)
     await callback.message.edit_text(
-        "👑 <b>Админ-панель</b>\n\nВыберите действие:",
+        "👑 <b>Админ-панель</b>",
         parse_mode="HTML",
         reply_markup=get_admin_main_keyboard()
     )
@@ -642,12 +1199,12 @@ async def show_users_page(message: types.Message, page: int):
         session.close()
         return
     
-    text = "👥 <b>Список пользователей</b>\n\n"
+    text = "👥 Список пользователей\n\n"
     for i, user in enumerate(users, start=page * per_page + 1):
-        status_line = "🔴 не активен (заблокирован)" if user.is_blocked else "🟢 активен"
-        username = f"@{user.username}" if user.username else f"ID: {user.telegram_id}"
+        mark = "❌" if user.is_blocked else "🟢"
+        uname = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
         tasks_count = session.query(Task).filter_by(user_id=user.id).count()
-        text += f"{i}. {username}\n   {status_line}\n   работ: {tasks_count}\n"
+        text += f"{i}. {mark}{uname} | работ: {tasks_count}\n"
     
     session.close()
     await message.edit_text(text, reply_markup=get_admin_users_keyboard(users, page, total_pages))
@@ -878,6 +1435,7 @@ async def admin_stats(callback: types.CallbackQuery):
     text += f"Рассылок всего: {total_broadcasts} (опросов: {poll_campaigns})\n"
     text += f"Учтённых голосов в опросах: {total_poll_votes}\n"
     text += "\n<i>Журнал и детали — «📈 Рассылки и опросы» в админ-меню.</i>"
+    text += "\n<i>Активность в Telegram-боте, веб-приложение и остальной срез — «📑 Расширенная статистика» ниже.</i>"
     
     await callback.message.edit_text(
         text,
@@ -908,12 +1466,9 @@ async def admin_stats_extended(callback: types.CallbackQuery):
     finally:
         session.close()
 
-    text = full[:4000]
-    if len(full) > 4000:
-        text += "\n\n<i>… обрезано (лимит Telegram).</i>"
-
+    chunks = _split_long_stats_message(full)
     await callback.message.edit_text(
-        text,
+        chunks[0],
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -922,6 +1477,8 @@ async def admin_stats_extended(callback: types.CallbackQuery):
             ]
         ),
     )
+    for extra in chunks[1:]:
+        await callback.message.answer(extra, parse_mode="HTML")
     await callback.answer()
 
 
@@ -940,12 +1497,25 @@ async def admin_system(callback: types.CallbackQuery):
     db_size = os.path.getsize(DATABASE_PATH) if os.path.exists(DATABASE_PATH) else 0
     db_size_mb = db_size / (1024 * 1024)
 
-    text = "💻 <b>Системная информация</b>\n\n"
-    text += f"⏱ Uptime: {uptime_days}д {uptime_hours}ч {uptime_minutes}м\n"
-    text += f"💾 База данных: {db_size_mb:.2f} MB\n"
-    text += f"👑 Администраторов: {len(ADMIN_IDS)}\n"
-    text += "✅ Режим: рабочий"
-    
+    session = SessionLocal()
+    try:
+        perf_block, db_probe = _sqlite_speed_probe_html(session)
+        pg_block = _postgres_migration_readiness_html(session, db_probe)
+    finally:
+        session.close()
+
+    text = "💻 <b>Системная информация</b>\n"
+    head_raw = "\n".join(
+        [
+            f"{'uptime':<12} {uptime_days}д {uptime_hours}ч {uptime_minutes}м",
+            f"{'sqlite, mb':<12} {db_size_mb:.2f}",
+            f"{'админов':<12} {len(ADMIN_IDS)}",
+            f"{'режим':<12} рабочий",
+        ]
+    )
+    text += f"<pre>{html.escape(head_raw)}</pre>\n\n"
+    text += perf_block + "\n\n" + pg_block
+
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
@@ -955,8 +1525,6 @@ async def admin_system(callback: types.CallbackQuery):
     )
     await callback.answer()
 
-
-# ==================== РАССЫЛКА ====================
 
 @router.callback_query(lambda c: c.data == "admin_broadcast")
 async def admin_broadcast(callback: types.CallbackQuery, state: FSMContext):
@@ -971,16 +1539,169 @@ async def admin_broadcast(callback: types.CallbackQuery, state: FSMContext):
         "📢 <b>Рассылка</b>\n\n"
         "Выберите тип:\n"
         "• <b>Обычная</b> — текст, медиа, пересылка и т.д.\n"
-        "• <b>Опрос</b> — только опрос (Poll)",
+        "• <b>Опрос</b> — только опрос (Poll).\n\n"
+        "<i>Закрепление: «📌 Закрепление» → текст → срок; сразу у всех пользователей.</i>\n\n",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📨 Обычная рассылка", callback_data="admin_broadcast_kind_regular")],
             [InlineKeyboardButton(text="📊 Рассылка опроса", callback_data="admin_broadcast_kind_poll")],
+            [InlineKeyboardButton(text="📌 Закрепление", callback_data="admin_broadcast_pin_block")],
             [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")],
         ]),
     )
     await callback.answer()
 
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_pin_block")
+async def admin_broadcast_pin_block(callback: types.CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    cur = await state.get_state()
+    if cur in (
+        BroadcastStates.waiting_for_pin_text.state,
+        BroadcastStates.waiting_for_pin_duration.state,
+    ):
+        data = await state.get_data()
+        prev = data.get("_pin_setup_prev_state")
+        await state.update_data(
+            _pin_draft_text=None,
+            _pin_ui_chat_id=None,
+            _pin_ui_message_id=None,
+            _pin_setup_prev_state=None,
+        )
+        await state.set_state(prev if prev else None)
+    await hydrate_broadcast_pin_from_db(state)
+    await _render_broadcast_pin_menu_msg(callback.message, state)
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_pin_setup")
+async def admin_broadcast_pin_setup(callback: types.CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.update_data(
+        _pin_ui_chat_id=callback.message.chat.id,
+        _pin_ui_message_id=callback.message.message_id,
+        _pin_setup_prev_state=await state.get_state(),
+        _pin_draft_text=None,
+    )
+    await state.set_state(BroadcastStates.waiting_for_pin_text)
+    await callback.message.edit_text(
+        "<b>Текст для закрепа</b>\nОдним сообщением в чат.",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
+            ]
+        ),
+    )
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_pin_setup_cancel")
+async def admin_broadcast_pin_setup_cancel(callback: types.CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    data = await state.get_data()
+    prev = data.get("_pin_setup_prev_state")
+    await state.update_data(
+        _pin_draft_text=None,
+        _pin_ui_chat_id=None,
+        _pin_ui_message_id=None,
+        _pin_setup_prev_state=None,
+    )
+    await state.set_state(prev if prev else None)
+    await hydrate_broadcast_pin_from_db(state)
+    try:
+        await _render_broadcast_pin_menu_msg(callback.message, state)
+    except TelegramBadRequest:
+        pass
+    await callback.answer()
+
+
+@router.callback_query(
+    StateFilter(BroadcastStates.waiting_for_pin_duration),
+    F.data.startswith("admin_broadcast_pin_dur_"),
+)
+async def admin_broadcast_pin_dur(callback: types.CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    try:
+        sec = int(callback.data.rsplit("_", 1)[-1])
+    except ValueError:
+        await callback.answer("Ошибка", show_alert=True)
+        return
+    if sec not in (0, 3600, 21600, 86400):
+        await callback.answer("Ошибка", show_alert=True)
+        return
+    data = await state.get_data()
+    draft = (data.get("_pin_draft_text") or "").strip()
+    if not draft:
+        await callback.answer("Нет текста", show_alert=True)
+        return
+    prev = data.get("_pin_setup_prev_state")
+    await state.update_data(
+        broadcast_pin_custom_text=draft[:4096],
+        broadcast_pin_ttl_sec=sec,
+        broadcast_pin_enabled=True,
+        _pin_draft_text=None,
+        _pin_ui_chat_id=None,
+        _pin_ui_message_id=None,
+        _pin_setup_prev_state=None,
+    )
+    _persist_broadcast_pin_settings_to_db(True, draft[:4096], sec)
+    await state.set_state(prev if prev else None)
+    try:
+        await _render_broadcast_pin_menu_msg(callback.message, state)
+    except TelegramBadRequest:
+        pass
+
+    adm_chat = callback.message.chat.id
+    adm_thread = getattr(callback.message, "message_thread_id", None)
+    preview_kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+        ]
+    )
+
+    await callback.answer("Готово")
+    asyncio.create_task(
+        _mass_pin_push_to_users_background(
+            draft[:4096],
+            sec,
+            preview_kb,
+            adm_chat,
+            adm_thread,
+        )
+    )
+
+
+@router.callback_query(lambda c: c.data == "admin_broadcast_pin_unpin")
+async def admin_broadcast_pin_unpin(callback: types.CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    chat_id = callback.message.chat.id
+    try:
+        chat = await bot.get_chat(chat_id)
+    except TelegramBadRequest:
+        await callback.answer("Не вышло", show_alert=True)
+        return
+    if getattr(chat, "pinned_message", None) is None:
+        await callback.answer("Закреплённых сообщений нет", show_alert=True)
+        return
+    try:
+        await bot.unpin_chat_message(chat_id=chat_id)
+        await callback.answer("Готово")
+    except TelegramBadRequest:
+        await callback.answer("Не вышло", show_alert=True)
+
+
+# ==================== РАССЫЛКА (продолжение) ====================
 
 def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
     """Клавиатура выбора пользователя для рассылки с пагинацией"""
@@ -1016,7 +1737,7 @@ def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
 
 
 def get_cancel_keyboard():
-    """Клавиатура отмены рассылки"""
+    """Отмена рассылки на шаге контента или ввода ID."""
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отменить рассылку", callback_data="admin_broadcast_cancel")]
     ])
@@ -1033,11 +1754,15 @@ def _broadcast_recipients_keyboard() -> InlineKeyboardMarkup:
 
 def _broadcast_send_prompt_html(broadcast_kind: Optional[str]) -> str:
     """Текст шага «отправьте контент» в зависимости от типа рассылки."""
+    pin_ref = (
+        "<i>Закреп настраивается в «📌 Закрепление» и сразу рассылается пользователям бота.</i>\n\n"
+    )
     if broadcast_kind == "poll":
         return (
             "📊 Отправьте <b>опрос</b> (Poll): в поле ввода Telegram нажмите «Опрос» / Poll.\n\n"
             "<i>У каждого получателя будет свой экземпляр опроса.</i>\n\n"
-            "<i>Отмена — кнопка ниже.</i>"
+            f"{pin_ref}"
+            "<i>Отмена — «❌ Отменить рассылку».</i>"
         )
     return (
         "📝 Отправьте контент рассылки:\n"
@@ -1046,7 +1771,8 @@ def _broadcast_send_prompt_html(broadcast_kind: Optional[str]) -> str:
         "• голосовое сообщение, видеокружок, файл, стикер;\n"
         "• пересланное сообщение.\n\n"
         "<i>Альбом из нескольких медиа здесь не поддерживается — отправляйте по одному сообщению.</i>\n\n"
-        "<i>Отмена — кнопка «❌ Отменить рассылку» ниже.</i>\n\n"
+        f"{pin_ref}"
+        "<i>Отмена — «❌ Отменить рассылку».</i>\n\n"
         "<i>Опрос сюда не отправляйте — для этого есть «Рассылка опроса».</i>"
     )
 
@@ -1258,6 +1984,48 @@ async def broadcast_all_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
+@router.message(BroadcastStates.waiting_for_pin_text)
+async def broadcast_pin_text_receive(message: types.Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await message.answer("Нет доступа.")
+        return
+    if not message.text or not str(message.text).strip():
+        await message.answer("Нужен текст одним сообщением.")
+        return
+    if message.text.startswith("/"):
+        return
+    text_in = str(message.text).strip()[:4096]
+    await state.update_data(_pin_draft_text=text_in)
+    await state.set_state(BroadcastStates.waiting_for_pin_duration)
+    data = await state.get_data()
+    chat_id = data.get("_pin_ui_chat_id")
+    mid = data.get("_pin_ui_message_id")
+    if chat_id is not None and mid is not None:
+        try:
+            await bot.edit_message_text(
+                chat_id=int(chat_id),
+                message_id=int(mid),
+                text="<b>Срок закрепа у получателей</b>",
+                parse_mode="HTML",
+                reply_markup=_broadcast_pin_duration_keyboard(),
+            )
+        except TelegramBadRequest:
+            await message.answer(
+                "Срок — кнопками:",
+                reply_markup=_broadcast_pin_duration_keyboard(),
+            )
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+
+@router.message(BroadcastStates.waiting_for_pin_duration)
+async def broadcast_pin_duration_stray(message: types.Message):
+    if is_admin(message.from_user.id):
+        await message.answer("Срок — кнопками выше.")
+
+
 @router.message(BroadcastStates.waiting_for_message)
 async def broadcast_send(message: types.Message, state: FSMContext):
     """Отправка сообщения (всем или конкретному пользователю)"""
@@ -1265,15 +2033,17 @@ async def broadcast_send(message: types.Message, state: FSMContext):
         await message.answer("Нет доступа.")
         return
 
+    data = await state.get_data()
+    compose_kb = get_cancel_keyboard()
+
     if message.media_group_id is not None:
         await message.answer(
             "⚠️ Альбом из нескольких фото/видео приходит несколькими сообщениями, "
             "и рассылка повторилась бы несколько раз. Отправьте одно медиа или одно сообщение.",
-            reply_markup=get_cancel_keyboard(),
+            reply_markup=compose_kb,
         )
         return
-    
-    data = await state.get_data()
+
     target_user_id = data.get("target_user_id")
     broadcast_kind = data.get("broadcast_kind")
 
@@ -1282,7 +2052,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
             "Вы выбрали рассылку <b>опроса</b>. Отправьте сообщение с опросом "
             "(кнопка «Опрос» / Poll у поля ввода).",
             parse_mode="HTML",
-            reply_markup=get_cancel_keyboard(),
+            reply_markup=compose_kb,
         )
         return
 
@@ -1291,7 +2061,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
             "Вы выбрали <b>обычную</b> рассылку — без опроса. "
             "Отмените и выберите «Рассылка опроса», если нужен опрос.",
             parse_mode="HTML",
-            reply_markup=get_cancel_keyboard(),
+            reply_markup=compose_kb,
         )
         return
 
@@ -1299,7 +2069,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
     user_keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
     ])
-    
+
     if target_user_id:
         try:
             sent_msg = await _broadcast_deliver_to_chat(target_user_id, message, user_keyboard)
@@ -1314,7 +2084,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
                     [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
                 ]),
             )
-            await state.clear()
+            await _clear_broadcast_fsm_keep_pin(state)
             return
 
         campaign_id: Optional[int] = None
@@ -1410,7 +2180,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
             ]),
         )
 
-    await state.clear()
+    await _clear_broadcast_fsm_keep_pin(state)
 
 
 def _persist_broadcast_campaign(
@@ -1484,7 +2254,7 @@ async def cancel_broadcast_callback(callback: types.CallbackQuery, state: FSMCon
         await callback.answer("Нет доступа", show_alert=True)
         return
     
-    await state.clear()
+    await _clear_broadcast_fsm_keep_pin(state)
     await callback.message.edit_text(
         "⏹ Рассылка отменена.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[

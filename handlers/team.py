@@ -80,15 +80,17 @@ async def render_team_tasks_for_callback(callback: types.CallbackQuery, team_id:
     team = session.query(Team).filter_by(id=team_id).first()
     team_name = team.name if team else "Неизвестная бригада"
     if not team_tasks:
-        text = f"📭 Нет командных работ в бригаде '{team_name}'"
+        body = (
+            "📭 В этой бригаде командных работ пока нет. "
+            "Чтобы добавить работу, нажмите «Назад», затем кнопку «Добавить новую работу»."
+        )
+        text = f"{STATUS_HINT}\n\n\n{body}"
     else:
         text = f"{STATUS_HINT}\n\n\nКОМАНДНЫЕ РАБОТЫ '{team_name}':\n\n"
         for i, task in enumerate(team_tasks, 1):
             status_emoji = STATUS_EMOJI.get(task.status, "❌")
             task_category = task.category or "Без категории"
             text += f"{i}. {status_emoji} {task.name} ({task_category})\n"
-    if not team_tasks:
-        text = f"{STATUS_HINT}\n\n\n{text}"
     await callback.message.edit_text(
         text,
         reply_markup=get_team_tasks_keyboard(team_tasks, team_id),

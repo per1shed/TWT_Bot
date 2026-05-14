@@ -934,11 +934,10 @@ button:hover {
 
 .team-header {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .team-header h3 {
@@ -946,6 +945,14 @@ button:hover {
   font-weight: 600;
   color: #e2e8f0;
   margin: 0;
+}
+
+.team-header-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
 }
 
 .member-count {
@@ -958,18 +965,157 @@ button:hover {
 
 .team-footer {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
   color: #94a3b8;
 }
 
+.team-code-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.team-code-field--minimal {
+  background: rgba(0, 0, 0, 0.3);
+  padding: 2px 4px 2px 8px;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.team-code-field--minimal .team-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: rgba(33, 150, 243, 0.18);
+  color: #90caf9;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.copy-icon-btn:hover {
+  background: rgba(33, 150, 243, 0.32);
+  color: #e3f2fd;
+}
+
+.copy-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.copy-icon-btn__svg {
+  width: 14px;
+  height: 14px;
+}
+
+.copy-icon-btn:focus-visible {
+  outline: 2px solid #64b5f6;
+  outline-offset: 1px;
+}
+
 .team-code {
   font-family: monospace;
-  background: rgba(0, 0, 0, 0.3);
-  padding: 2px 8px;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.invite-code-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+.invite-code-with-copy {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.invite-code-with-copy .copy-icon-btn {
+  flex-shrink: 0;
+}
+
+.close-invite-btn {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  margin: 16px auto 0;
+  padding: 12px 20px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(33, 150, 243, 0.35);
+  border-radius: 10px;
+  color: #90caf9;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.close-invite-btn:hover {
+  background: rgba(33, 150, 243, 0.15);
+  border-color: #2196f3;
+  color: #e3f2fd;
+}
+
+.copy-btn {
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 10px 18px;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+  box-shadow: 0 2px 8px rgba(25, 118, 210, 0.35);
+}
+
+.copy-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(25, 118, 210, 0.45);
+}
+
+.copy-btn:active {
+  transform: scale(0.97);
+}
+
+.copy-btn--compact {
+  font-size: 12px;
+  padding: 6px 12px;
   border-radius: 6px;
+}
+
+.team-card-btn:focus-visible {
+  outline: 2px solid #64b5f6;
+  outline-offset: 2px;
 }
 
 /* Кнопки создания и вступления */
@@ -1130,70 +1276,6 @@ button:hover {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid rgba(244, 67, 54, 0.3);
-}
-
-/* Стили для карточек бригад */
-.team-card-btn {
-  width: 100%;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(33, 150, 243, 0.2);
-  border-radius: 14px;
-  margin: 0;
-  padding: 0;
-  cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  text-align: left;
-  overflow: visible;
-}
-
-.team-card-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  transform: translateX(6px);
-  border-color: rgba(33, 150, 243, 0.5);
-}
-
-.team-card-content {
-  padding: 16px;
-}
-
-.team-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.team-header h3 {
-  font-size: 17px;
-  font-weight: 600;
-  color: #e2e8f0;
-  margin: 0;
-}
-
-.member-count {
-  font-size: 12px;
-  color: #90caf9;
-  background: rgba(33, 150, 243, 0.15);
-  padding: 4px 10px;
-  border-radius: 20px;
-}
-
-.team-footer {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-  color: #94a3b8;
-}
-
-.team-code {
-  font-family: monospace;
-  background: rgba(0, 0, 0, 0.3);
-  padding: 2px 8px;
-  border-radius: 6px;
 }
 
 /* Кнопки создания и вступления */

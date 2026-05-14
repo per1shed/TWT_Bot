@@ -37,9 +37,9 @@ async def settings_menu(callback: types.CallbackQuery):
     """Показать меню настроек"""
     clear_main_menu_message_id(callback.from_user.id)
     await callback.message.edit_text(
-        "⚙️ НАСТРОЙКИ\n\n"
-        "Здесь вы можете настроить бота под себя.\n\n"
-        "⚠️ ВНИМАНИЕ: сброс данных удалит ВСЮ вашу информацию без возможности восстановления!",
+        "⚙️ Служебное меню\n\n"
+        "Обращение в поддержку и удаление всех данных из бота.\n\n"
+        "⚠️ После сброса восстановить информацию нельзя.",
         reply_markup=get_settings_keyboard()
     )
     await callback.answer()

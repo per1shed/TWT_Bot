@@ -41,6 +41,15 @@ STATUS_TEXT = {
 }
 STATUS_HINT = "🔴 — не выполнена | 🟡 — не сдана | 🟢 — сдана"
 
+_AFTER_FILE_DOWNLOAD_BACK_KB = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="my_files_and_tasks")]
+    ]
+)
+_AFTER_FILE_DOWNLOAD_HINT = (
+    "Файл отправлен выше. Нажмите «◀️ Назад», чтобы снова открыть раздел «Работы и файлы»."
+)
+
 # ✅ ТОЛЬКО 2 КАТЕГОРИИ (Упражнение, Лабораторная работа)
 CATEGORY_EMOJI = {
     "Упражнение": "📝",
@@ -804,6 +813,10 @@ async def download_file_by_command(message: types.Message):
             file.file_id,
             caption=f"📄 {file.file_name}"
         )
+        await message.answer(
+            _AFTER_FILE_DOWNLOAD_HINT,
+            reply_markup=_AFTER_FILE_DOWNLOAD_BACK_KB,
+        )
     except Exception as e:
         await message.answer(f"❌ Ошибка при скачивании: {e}")
     
@@ -839,6 +852,11 @@ async def download_latest_file(callback: types.CallbackQuery):
             callback.from_user.id,
             latest_file.file_id,
             caption=f"📄 {latest_file.file_name}\n📅 Загружен: {latest_file.uploaded_at.strftime('%d.%m.%Y %H:%M')}"
+        )
+        await bot.send_message(
+            callback.from_user.id,
+            _AFTER_FILE_DOWNLOAD_HINT,
+            reply_markup=_AFTER_FILE_DOWNLOAD_BACK_KB,
         )
         await callback.answer("✅ Файл отправлен!")
     except Exception as e:
