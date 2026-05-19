@@ -2,7 +2,6 @@ import html
 import time
 import asyncio
 import os
-from threading import Lock
 import json
 import subprocess
 from typing import List, Optional
@@ -15,7 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.exceptions import TelegramBadRequest
-from sqlalchemy import func, text
+from sqlalchemy import func
 
 from models import (
     SessionLocal,
@@ -32,7 +31,8 @@ from models import (
     BroadcastPinLog,
     user_team_association,
 )
-from config import ADMIN_IDS, DATABASE_PATH
+from config import ADMIN_IDS
+from system_info import build_admin_system_info_html
 import logging
 from bot import bot
 from main_menu_tracking import clear_main_menu_message_id
@@ -57,230 +57,6 @@ def _git_revision_short() -> str:
         return out.decode().strip()
     except Exception:
         return "—"
-
-
-def _latency_load_score_0_100(ms: float) -> int:
-    """Оценка 0–100 по суммарной задержке замера; ~70 — заметное замедление, ~100 — очень тяжёлый отклик."""
-    if ms <= 10:
-        return int(min(69, ms * 3.8))
-    if ms <= 45:
-        return int(38 + (ms - 10) * (32 / 35))
-    if ms <= 110:
-        return int(70 + (ms - 45) * (30 / 65))
-    return 100
-
-
-def _volume_load_score_0_100(nu: int, tasks_total: int) -> int:
-    """Оценка по объёму строк (пользователи и все работы)."""
-    u = (nu / 2800.0) * 100 if nu else 0.0
-    t = (tasks_total / 70000.0) * 100 if tasks_total else 0.0
-    return int(min(100, max(u, t)))
-
-
-def _combined_db_load_0_100(probe_ms: float, peak_ms: float, nu: int, tasks_total: int) -> int:
-    """Итог: хуже из «задержка» и «объём» (max), по задержке берётся max(текущий замер, пик)."""
-    ms = max(probe_ms, peak_ms)
-    return min(100, max(_latency_load_score_0_100(ms), _volume_load_score_0_100(nu, tasks_total)))
-
-
-def _sqlite_speed_probe_html(session) -> tuple[str, dict]:
-    """
-    Красивый блок: микро-замер латентности SQLite при открытии экрана, busy_timeout,
-    пик суммы шагов с момента запуска бота (обновляется при каждом открытии админом этого экрана).
-    Возвращает (HTML, словарь метрик для блока PostgreSQL).
-    """
-    global _db_probe_peak_total_ms, _db_probe_peak_epoch
-
-    probes = [
-        ("ping", "SELECT 1"),
-        ("users", "SELECT COUNT(*) FROM users"),
-        ("tasks", "SELECT COUNT(*) FROM tasks"),
-        ("team_tasks", "SELECT COUNT(*) FROM team_tasks"),
-        ("files", "SELECT COUNT(*) FROM files"),
-    ]
-    label_ru = {
-        "ping": "проверка связи",
-        "users": "таблица users",
-        "tasks": "таблица tasks",
-        "team_tasks": "таблица team_tasks",
-        "files": "таблица files",
-    }
-
-    rows_ms: list[tuple[str, float]] = []
-    probe_counts: dict[str, int] = {}
-    total_ms = 0.0
-    for key, sql in probes:
-        t0 = time.perf_counter()
-        val = session.execute(text(sql)).scalar()
-        ms = (time.perf_counter() - t0) * 1000
-        rows_ms.append((key, ms))
-        total_ms += ms
-        if key != "ping" and val is not None:
-            try:
-                probe_counts[key] = int(val)
-            except (TypeError, ValueError):
-                pass
-
-    nu = probe_counts.get("users", 0)
-    nt = probe_counts.get("tasks", 0)
-    ntt = probe_counts.get("team_tasks", 0)
-    tasks_total = nt + ntt
-
-    with _db_probe_lock:
-        if total_ms > _db_probe_peak_total_ms:
-            _db_probe_peak_total_ms = total_ms
-            _db_probe_peak_epoch = time.time()
-        peak_total = _db_probe_peak_total_ms
-        peak_when = _db_probe_peak_epoch
-
-    try:
-        busy_raw = session.execute(text("PRAGMA busy_timeout")).scalar()
-        busy_disp = str(int(busy_raw)) if busy_raw is not None else "—"
-    except Exception:
-        busy_disp = "—"
-
-    if total_ms < 12.0:
-        tier = "⚡ Отклик: лёгкий"
-    elif total_ms < 40.0:
-        tier = "✅ Отклик: в норме"
-    elif total_ms < 150.0:
-        tier = "🟡 Отклик: заметная задержка"
-    else:
-        tier = "🔴 Отклик: тяжёлый"
-
-    w = 24
-    pre_lines = []
-    for key, ms in rows_ms:
-        lab = label_ru.get(key, key)
-        pre_lines.append(f"{lab:<{w}}{ms:>8.2f} ms")
-    pre_lines.append("─" * (w + 10))
-    pre_lines.append(f"{'итого (сумма шагов)':<{w}}{total_ms:>8.2f} ms")
-    pre_body = html.escape("\n".join(pre_lines))
-
-    peak_date = ""
-    if peak_when:
-        peak_date = datetime.fromtimestamp(peak_when).strftime("%d.%m.%Y %H:%M")
-
-    load_score = _combined_db_load_0_100(total_ms, peak_total, nu, tasks_total)
-    lat_s = _latency_load_score_0_100(max(total_ms, peak_total))
-    vol_s = _volume_load_score_0_100(nu, tasks_total)
-    # 10 клеток: «доля» балла с округлением вверх, чтобы малые значения (1–10) не давали пустую полосу
-    cells = 10
-    filled = min(cells, max(0, (load_score * cells + 99) // 100))
-    bar_mini = "▓" * filled + "░" * (cells - filled)
-    pct = min(100, max(0, int(load_score)))
-
-    if load_score < 70:
-        zone = "🟢 Зона: норма (&lt;70)"
-    elif load_score < 90:
-        zone = "🟡 Зона: внимание (70–89)"
-    else:
-        zone = "🔴 Зона: риск (90+)"
-
-    scale_block = (
-        "\n<b>📈 Нагрузка 0–100</b>\n"
-        f"<code>{load_score}</code>/<code>100</code> (~{pct}%) · "
-        f"задержка <code>{lat_s}</code> · объём <code>{vol_s}</code> → <code>max</code>\n"
-        f"<pre>{html.escape(bar_mini)}</pre>"
-        f"<code>▓</code> <code>{filled}</code>/<code>{cells}</code> (шаг 10%, округл. вверх)\n"
-        f"{zone}\n"
-        "<code>0–69</code> · <code>70–89</code> · <code>90–100</code>"
-    )
-
-    metrics = {
-        "total_ms": total_ms,
-        "peak_total": peak_total,
-        "peak_when": peak_when,
-        "load_score": load_score,
-        "nu": nu,
-        "tasks_total": tasks_total,
-        "busy_disp": busy_disp,
-    }
-
-    return (
-        "📊 <b>SQLite</b> <i>(замер при открытии)</i>\n"
-        f"<pre>{pre_body}</pre>\n"
-        "<b>Сводка</b>\n"
-        f"<code>busy_timeout</code> <code>{html.escape(busy_disp)}</code> ms\n"
-        f"<code>сумма</code> <code>{total_ms:.2f}</code> ms · <code>пик</code> <code>{peak_total:.2f}</code> ms"
-        + (f" · <i>{html.escape(peak_date)}</i>" if peak_date else "")
-        + "\n"
-        f"{tier}\n"
-        + scale_block
-        + "\n<i>Пик — только по открытиям этого экрана.</i>",
-        metrics,
-    )
-
-
-def _postgres_migration_readiness_html(session, db_probe: dict) -> str:
-    """Объём данных в БД и ориентир по PostgreSQL с привязкой к цифрам этого экрана."""
-    nu = session.query(User).count()
-    ns = session.query(Subject).count()
-    nt = session.query(Task).count()
-    ntt = session.query(TeamTask).count()
-    nteams = session.query(Team).count()
-    nf_meta = session.query(File).count()
-    n_assoc = session.execute(text("SELECT COUNT(*) FROM user_team_association")).scalar() or 0
-    tasks_total = nt + ntt
-
-    total_ms = float(db_probe.get("total_ms") or 0.0)
-    peak_ms = float(db_probe.get("peak_total") or 0.0)
-    load_score = int(db_probe.get("load_score") or 0)
-    busy_disp = str(db_probe.get("busy_disp") or "—")
-
-    try:
-        row = session.execute(text("PRAGMA journal_mode")).fetchone()
-        journal_mode = (row[0] if row else None) or "—"
-    except Exception:
-        journal_mode = "—"
-
-    if nu > 3000 or tasks_total > 80000:
-        verdict = "🟠 Много данных — при конкурирующих записях разумно заранее планировать PostgreSQL."
-    elif nu > 400 or tasks_total > 8000:
-        verdict = "🟡 Средний объём — при росте нагрузки ориентируйтесь на пороги ниже."
-    else:
-        verdict = "🟢 Мало данных — при «зелёных» цифрах ниже SQLite обычно достаточно."
-
-    jm = html.escape(str(journal_mode))
-    busy_esc = html.escape(busy_disp)
-
-    when_lines = [
-        "<b>Ориентиры PostgreSQL</b> <i>(логов сервера в боте нет)</i>",
-        "",
-        "<b>Замер</b>",
-        f"<code>{total_ms:.2f}</code> ms · пик <code>{peak_ms:.2f}</code> · "
-        f"<code>busy_timeout</code> <code>{busy_esc}</code>\n"
-        "сумма: <code>&lt;12</code> ок · <code>12–40</code> норма · "
-        "<code>40–150</code> осторожно · <code>≥150</code> → Postgres",
-        "",
-        "<b>Балл</b>",
-        f"<code>{load_score}</code>/100 · <code>≥70</code> контроль · <code>≥90</code> Postgres в приоритете",
-        "",
-        "<b>Объём ↔ шкала</b>",
-        "пороги <code>400</code>/<code>8000</code>, верх <code>3000</code>/<code>80000</code> · "
-        f"факт <code>{nu}</code> / <code>{tasks_total}</code>",
-        "",
-        f"<i>{verdict}</i>",
-    ]
-
-    inv_raw = "\n".join(
-        [
-            f"{'пользователи':<14} {nu}",
-            f"{'предметы':<14} {ns}",
-            f"{'работы':<14} {nt} + команд. {ntt} = {tasks_total}",
-            f"{'бригады':<14} {nteams}",
-            f"{'связи бригад':<14} {n_assoc}",
-            f"{'файлы (записи)':<14} {nf_meta}",
-        ]
-    )
-    inv_pre = html.escape(inv_raw)
-
-    return (
-        "🗄 <b>PostgreSQL</b>\n"
-        f"<pre>{inv_pre}</pre>\n"
-        f"<code>journal_mode</code> <code>{jm}</code>\n\n"
-        + "\n".join(when_lines)
-    )
 
 
 def _active_user_internal_ids(session, since: datetime) -> set:
@@ -557,11 +333,6 @@ def is_admin(user_id: int) -> bool:
 
 # Время запуска (будет установлено из main.py)
 start_time = time.time()
-
-# Замеры SQLite при открытии «Системная информация» (пик — максимум суммы шагов с запуска процесса)
-_db_probe_lock = Lock()
-_db_probe_peak_total_ms: float = 0.0
-_db_probe_peak_epoch: float = 0.0
 
 # Состояния для рассылки
 class BroadcastStates(StatesGroup):
@@ -1489,32 +1260,11 @@ async def admin_system(callback: types.CallbackQuery):
         await callback.answer("Нет доступа", show_alert=True)
         return
     
-    uptime_seconds = int(time.time() - start_time)
-    uptime_days = uptime_seconds // 86400
-    uptime_hours = (uptime_seconds % 86400) // 3600
-    uptime_minutes = (uptime_seconds % 3600) // 60
-
-    db_size = os.path.getsize(DATABASE_PATH) if os.path.exists(DATABASE_PATH) else 0
-    db_size_mb = db_size / (1024 * 1024)
-
     session = SessionLocal()
     try:
-        perf_block, db_probe = _sqlite_speed_probe_html(session)
-        pg_block = _postgres_migration_readiness_html(session, db_probe)
+        text = build_admin_system_info_html(session, start_time)
     finally:
         session.close()
-
-    text = "💻 <b>Системная информация</b>\n"
-    head_raw = "\n".join(
-        [
-            f"{'uptime':<12} {uptime_days}д {uptime_hours}ч {uptime_minutes}м",
-            f"{'sqlite, mb':<12} {db_size_mb:.2f}",
-            f"{'админов':<12} {len(ADMIN_IDS)}",
-            f"{'режим':<12} рабочий",
-        ]
-    )
-    text += f"<pre>{html.escape(head_raw)}</pre>\n\n"
-    text += perf_block + "\n\n" + pg_block
 
     await callback.message.edit_text(
         text,

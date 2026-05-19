@@ -6,6 +6,10 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 DATABASE_PATH = os.path.join(PROJECT_ROOT, "TWT_Bot.db")
+DATABASE_URL = (os.getenv("DATABASE_URL") or "").strip() or None
+APP_ENV = (os.getenv("APP_ENV") or "development").strip().lower()
+APP_VERSION = (os.getenv("APP_VERSION") or os.getenv("IMAGE_TAG") or "").strip() or None
+UPLOADS_DIR = (os.getenv("UPLOADS_DIR") or os.path.join(PROJECT_ROOT, "uploads")).strip()
 WELCOME_STICKER = os.getenv("WELCOME_STICKER")
 
 # Чтение ADMIN_IDS из .env

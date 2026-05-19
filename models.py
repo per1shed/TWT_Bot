@@ -15,10 +15,11 @@ from sqlalchemy import (
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 from datetime import datetime
-from config import DATABASE_PATH
+from config import DATABASE_PATH, DATABASE_URL as CONFIG_DATABASE_URL
 from contextlib import contextmanager
 
-DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
+DATABASE_URL = (CONFIG_DATABASE_URL or "").strip() or f"sqlite:///{DATABASE_PATH}"
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
 Base = declarative_base()
 
 # Таблица связи многие-ко-многим
@@ -199,51 +200,57 @@ class BroadcastPinLog(Base):
 
 
 # Создаём базу данных
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+_engine_kwargs: dict = {}
+if _IS_SQLITE:
+    _engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    _engine_kwargs["pool_pre_ping"] = True
 
-# Включаем WAL-режим для лучшей производительности
-with engine.connect() as conn:
-    conn.execute(text("PRAGMA journal_mode=WAL;"))
-    conn.execute(text("PRAGMA cache_size=-20000;"))  # 20MB кэш
-    conn.execute(text("PRAGMA synchronous=NORMAL;"))
-    conn.execute(text("PRAGMA temp_store=MEMORY;"))
-    conn.commit()
+engine = create_engine(DATABASE_URL, **_engine_kwargs)
+
+if _IS_SQLITE:
+    with engine.connect() as conn:
+        conn.execute(text("PRAGMA journal_mode=WAL;"))
+        conn.execute(text("PRAGMA cache_size=-20000;"))  # 20MB кэш
+        conn.execute(text("PRAGMA synchronous=NORMAL;"))
+        conn.execute(text("PRAGMA temp_store=MEMORY;"))
+        conn.commit()
 
 Base.metadata.create_all(engine)
 
-# Лёгкая авто-миграция для старых БД без users.is_blocked
-with engine.connect() as conn:
-    cols = conn.execute(text("PRAGMA table_info(users)")).fetchall()
-    col_names = {row[1] for row in cols}
-    if "is_blocked" not in col_names:
-        conn.execute(text("ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT 0"))
-        conn.commit()
+if _IS_SQLITE:
+    with engine.connect() as conn:
+        cols = conn.execute(text("PRAGMA table_info(users)")).fetchall()
+        col_names = {row[1] for row in cols}
+        if "is_blocked" not in col_names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT 0"))
+            conn.commit()
 
-    if "main_menu_message_id" not in col_names:
-        conn.execute(text("ALTER TABLE users ADD COLUMN main_menu_message_id INTEGER"))
-        conn.commit()
+        if "main_menu_message_id" not in col_names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN main_menu_message_id INTEGER"))
+            conn.commit()
 
-    if "webapp_last_seen_at" not in col_names:
-        conn.execute(text("ALTER TABLE users ADD COLUMN webapp_last_seen_at DATETIME"))
-        conn.commit()
+        if "webapp_last_seen_at" not in col_names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN webapp_last_seen_at DATETIME"))
+            conn.commit()
 
-    if "created_at" not in col_names:
-        conn.execute(text("ALTER TABLE users ADD COLUMN created_at DATETIME"))
-        conn.commit()
+        if "created_at" not in col_names:
+            conn.execute(text("ALTER TABLE users ADD COLUMN created_at DATETIME"))
+            conn.commit()
 
-    # Миграция старых 4 статусов в новую модель из 3 статусов:
-    conn.execute(
-        text(
-            "UPDATE tasks SET status = 'not_submitted' WHERE status IN ('done_not_submitted', 'need_redo')"
+        conn.execute(
+            text(
+                "UPDATE tasks SET status = 'not_submitted' "
+                "WHERE status IN ('done_not_submitted', 'need_redo')"
+            )
         )
-    )
-    conn.execute(
-        text(
-            "UPDATE team_tasks SET status = 'not_submitted' "
-            "WHERE status IN ('done_not_submitted', 'need_redo')"
+        conn.execute(
+            text(
+                "UPDATE team_tasks SET status = 'not_submitted' "
+                "WHERE status IN ('done_not_submitted', 'need_redo')"
+            )
         )
-    )
-    conn.commit()
+        conn.commit()
 
 SessionLocal = sessionmaker(bind=engine)
 
@@ -279,7 +286,10 @@ def _backfill_user_created_at():
 
 _backfill_user_created_at()
 
-print("✅ База данных готова (WAL режим включён)")
+if _IS_SQLITE:
+    print("✅ База данных готова (SQLite, WAL)")
+else:
+    print("✅ База данных готова (PostgreSQL)")
 
 
 @contextmanager

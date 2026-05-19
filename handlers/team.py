@@ -4,7 +4,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from models import SessionLocal, User, Team, TeamTask
 from datetime import datetime
-from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_after_action_keyboard, get_team_tasks_keyboard, get_team_task_status_keyboard, get_team_actions_keyboard, get_new_team_keyboard
+from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_after_action_keyboard, get_team_task_status_keyboard, get_team_actions_keyboard, get_new_team_keyboard
 from main_menu_tracking import clear_main_menu_message_id
 import secrets
 import string
@@ -74,43 +74,59 @@ def get_team_task_flow_cancel_keyboard(team_id: int) -> InlineKeyboardMarkup:
     ])
 
 
-async def render_team_tasks_for_callback(callback: types.CallbackQuery, team_id: int):
-    session = SessionLocal()
-    team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
-    team = session.query(Team).filter_by(id=team_id).first()
-    team_name = team.name if team else "Неизвестная бригада"
-    if not team_tasks:
-        body = (
-            "📭 В этой бригаде командных работ пока нет. "
-            "Чтобы добавить работу, нажмите «Назад», затем кнопку «Добавить новую работу»."
-        )
-        text = f"{STATUS_HINT}\n\n\n{body}"
-    else:
-        text = f"{STATUS_HINT}\n\n\nКОМАНДНЫЕ РАБОТЫ '{team_name}':\n\n"
-        for i, task in enumerate(team_tasks, 1):
-            status_emoji = STATUS_EMOJI.get(task.status, "❌")
-            task_category = task.category or "Без категории"
-            text += f"{i}. {status_emoji} {task.name} ({task_category})\n"
-    await callback.message.edit_text(
-        text,
-        reply_markup=get_team_tasks_keyboard(team_tasks, team_id),
-    )
-    session.close()
-
-
-def build_team_overview_text(team: Team) -> str:
+def build_team_detail_text(team: Team, team_tasks: list) -> str:
     safe_team_name = escape_markdown(team.name)
     members_lines = []
     for i, member in enumerate(team.members, 1):
         member_name = f"@{member.username}" if member.username else f"id{member.telegram_id}"
         members_lines.append(f"{i}. {escape_markdown(member_name)}")
     members_text = "\n".join(members_lines) if members_lines else "Нет участников"
-    return (
+
+    text = (
+        f"{STATUS_HINT}\n\n\n"
         f"БРИГАДА: *{safe_team_name}*\n\n"
         f"Участники:\n{members_text}\n\n"
         f"Код приглашения:\n`{team.invite_code}`\n\n"
-        f"Выберите действие:"
     )
+
+    safe_team_name_upper = escape_markdown(team.name.upper())
+    text += f"👥 РАБОТЫ БРИГАДЫ {safe_team_name_upper}:\n\n"
+    if not team_tasks:
+        text += "📭 Нет работ.\n\n"
+    else:
+        for i, task in enumerate(team_tasks, 1):
+            status_emoji = STATUS_EMOJI.get(task.status, "❌")
+            safe_task_name = escape_markdown(task.name)
+            safe_task_category = escape_markdown(task.category or "Без категории")
+            text += f"{i}. {status_emoji} {safe_task_name} ({safe_task_category})\n"
+        text += "\n"
+    return text
+
+
+async def render_team_detail_for_callback(callback: types.CallbackQuery, team_id: int) -> bool:
+    """Экран бригады: информация + список работ (как у предмета)."""
+    session = SessionLocal()
+    team = session.query(Team).filter_by(id=team_id).first()
+    if not team:
+        await callback.message.edit_text(
+            "❌ Бригада не найдена!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
+                [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+            ]),
+        )
+        session.close()
+        return False
+
+    team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
+    text = build_team_detail_text(team, team_tasks)
+    await callback.message.edit_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=get_team_actions_keyboard(team_id, team.name),
+    )
+    session.close()
+    return True
 
 
 @router.callback_query(lambda c: c.data == "my_teams")
@@ -137,15 +153,7 @@ async def show_my_teams(callback: types.CallbackQuery, state: FSMContext):
 @router.callback_query(lambda c: c.data.startswith("team_select_"))
 async def select_team(callback: types.CallbackQuery):
     team_id = int(callback.data.split("_")[2])
-    session = SessionLocal()
-    team = session.query(Team).filter_by(id=team_id).first()
-    if team:
-        await callback.message.edit_text(
-            build_team_overview_text(team),
-            parse_mode="Markdown",
-            reply_markup=get_team_actions_keyboard(team_id, team.name)
-        )
-    session.close()
+    await render_team_detail_for_callback(callback, team_id)
     await callback.answer()
 
 
@@ -269,8 +277,9 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
                 f"• Видеть прогресс всей бригады",
                 parse_mode="Markdown",
             )
+            team_tasks = session.query(TeamTask).filter_by(team_id=team.id).all()
             await message.answer(
-                build_team_overview_text(team),
+                build_team_detail_text(team, team_tasks),
                 parse_mode="Markdown",
                 reply_markup=get_team_actions_keyboard(team.id, team.name),
             )
@@ -290,34 +299,15 @@ async def join_team_with_code(message: types.Message, state: FSMContext):
 async def team_add_task_abort(callback: types.CallbackQuery, state: FSMContext):
     await state.clear()
     team_id = int(callback.data.removeprefix("team_add_task_abort_"))
-    session = SessionLocal()
-    team = session.query(Team).filter_by(id=team_id).first()
-    overview_text = build_team_overview_text(team) if team else None
-    team_name = team.name if team else None
-    session.close()
-    if team and overview_text is not None:
-        await callback.message.edit_text(
-            overview_text,
-            parse_mode="Markdown",
-            reply_markup=get_team_actions_keyboard(team_id, team_name),
-        )
-    else:
-        await callback.message.edit_text(
-            "❌ Бригада не найдена!",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text="👥 Бригады", callback_data="my_teams")],
-                    [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
-                ]
-            ),
-        )
+    await render_team_detail_for_callback(callback, team_id)
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data.startswith("team_tasks_"))
 async def show_team_tasks(callback: types.CallbackQuery):
+    """Обратная совместимость: открыть экран бригады."""
     team_id = int(callback.data.split("_")[2])
-    await render_team_tasks_for_callback(callback, team_id)
+    await render_team_detail_for_callback(callback, team_id)
     await callback.answer()
 
 
@@ -411,6 +401,7 @@ async def save_team_task(message: types.Message, state: FSMContext):
 
         category = data.get("category", "Упражнение")
         session = SessionLocal()
+        detail_text = None
         try:
             user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
             if not user or not team_id:
@@ -419,7 +410,10 @@ async def save_team_task(message: types.Message, state: FSMContext):
                 return
 
             team = session.query(Team).filter_by(id=team_id).first()
-            team_name = team.name if team else "Неизвестная бригада"
+            if not team:
+                await message.answer("❌ Бригада не найдена. Откройте бригаду снова.")
+                await state.clear()
+                return
             team_task = TeamTask(
                 name=task_name,
                 category=category,
@@ -431,6 +425,7 @@ async def save_team_task(message: types.Message, state: FSMContext):
             session.add(team_task)
             session.commit()
             team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
+            detail_text = build_team_detail_text(team, team_tasks)
         except Exception:
             session.rollback()
             await send_input_flow_failure(
@@ -440,28 +435,72 @@ async def save_team_task(message: types.Message, state: FSMContext):
         finally:
             session.close()
 
-        text = f"{STATUS_HINT}\n\n\nКОМАНДНЫЕ РАБОТЫ '{team_name}':\n\n"
-        for i, task in enumerate(team_tasks, 1):
-            status_emoji = STATUS_EMOJI.get(task.status, "❌")
-            task_category = task.category or "Без категории"
-            text += f"{i}. {status_emoji} {task.name} ({task_category})\n"
         await message.answer(
-            text,
-            reply_markup=get_team_tasks_keyboard(team_tasks, team_id),
+            detail_text,
+            parse_mode="Markdown",
+            reply_markup=get_team_actions_keyboard(team_id, team.name),
         )
         await state.clear()
     except Exception:
         await send_input_flow_failure(message, TEAM_TASK_NAME_PROMPT, kb)
 
 
+@router.callback_query(lambda c: c.data.startswith("edit_team_task_"))
+async def edit_team_task_status(callback: types.CallbackQuery):
+    """Выбор работы для изменения статуса (как у предмета)."""
+    team_id = int(callback.data.split("_")[3])
+    session = SessionLocal()
+    tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
+    if not tasks:
+        await callback.message.edit_text(
+            "❌ Нет работ для изменения статуса.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Добавить новую работу", callback_data=f"add_team_task_{team_id}")],
+                [InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")],
+            ]),
+        )
+        await callback.answer()
+        session.close()
+        return
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(
+                text=f"{STATUS_EMOJI.get(task.status, '🔴')} {task.name}",
+                callback_data=f"select_team_task_{task.id}_{team_id}",
+            )
+        ]
+        for task in tasks
+    ] + [[InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_select_{team_id}")]])
+    await callback.message.edit_text(
+        "Выберите работу для изменения статуса:",
+        reply_markup=keyboard,
+    )
+    session.close()
+    await callback.answer()
+
+
+@router.callback_query(lambda c: c.data.startswith("select_team_task_"))
+async def show_team_task_status_options(callback: types.CallbackQuery):
+    parts = callback.data.split("_")
+    task_id = int(parts[3])
+    team_id = int(parts[4])
+    await callback.message.edit_text(
+        f"{STATUS_HINT}\n\n\nВыберите новый статус:",
+        reply_markup=get_team_task_status_keyboard(task_id, team_id),
+    )
+    await callback.answer()
+
+
 @router.callback_query(lambda c: c.data.startswith("team_task_edit_"))
-async def show_team_task_status(callback: types.CallbackQuery):
+async def show_team_task_status_legacy(callback: types.CallbackQuery):
+    """Обратная совместимость со старыми callback."""
     parts = callback.data.split("_")
     team_id = int(parts[3])
     task_id = int(parts[4])
     await callback.message.edit_text(
-        f"{STATUS_HINT}\n\n\nВыберите новый статус для командной работы:",
-        reply_markup=get_team_task_status_keyboard(task_id, team_id)
+        f"{STATUS_HINT}\n\n\nВыберите новый статус:",
+        reply_markup=get_team_task_status_keyboard(task_id, team_id),
     )
     await callback.answer()
 
@@ -506,7 +545,7 @@ async def update_team_task_status(callback: types.CallbackQuery):
     task.status = status
     session.commit()
     session.close()
-    await render_team_tasks_for_callback(callback, team_id)
+    await render_team_detail_for_callback(callback, team_id)
     await callback.answer("Статус обновлён")
 
 
@@ -529,16 +568,11 @@ async def delete_team_task(callback: types.CallbackQuery):
         session.close()
         return
     task_name = task.name
-    safe_task_name = escape_markdown(task_name)
     session.delete(task)
     session.commit()
     session.close()
-    await callback.message.edit_text(
-        f"🗑 Командная работа '*{safe_task_name}*' удалена!",
-        parse_mode="Markdown",
-        reply_markup=get_after_action_keyboard(team_id)
-    )
-    await callback.answer()
+    await render_team_detail_for_callback(callback, team_id)
+    await callback.answer(f"Работа «{task_name}» удалена")
 
 
 @router.callback_query(lambda c: c.data.startswith("team_members_"))

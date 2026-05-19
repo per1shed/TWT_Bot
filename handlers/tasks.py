@@ -616,8 +616,7 @@ async def my_files_and_tasks(callback: types.CallbackQuery):
         for file in subject_files:
             file_size_kb = file.file_size / 1024 if file.file_size else 0
             size_str = f"{file_size_kb:.1f} KB" if file_size_kb < 1024 else f"{file_size_kb/1024:.1f} MB"
-            text += f"   📄 {file.file_name} ({size_str})\n"
-            text += f"   🔗 /download_{file.id}\n"
+            text += f"   📄 {file.file_name} ({size_str}) /download_{file.id}\n"
         text += "\n"
 
     # Файлы бригад
@@ -628,12 +627,9 @@ async def my_files_and_tasks(callback: types.CallbackQuery):
 
         text += f"👥 {team.name}:\n"
         for file in team_files:
-            uploader = session.query(User).filter_by(id=file.uploaded_by).first()
-            uploader_name = uploader.username if uploader and uploader.username else "unknown"
             file_size_kb = file.file_size / 1024 if file.file_size else 0
             size_str = f"{file_size_kb:.1f} KB" if file_size_kb < 1024 else f"{file_size_kb/1024:.1f} MB"
-            text += f"   📄 {file.file_name} ({size_str}) от @{uploader_name}\n"
-            text += f"   🔗 /download_{file.id}\n"
+            text += f"   📄 {file.file_name} ({size_str}) /download_{file.id}\n"
         text += "\n"
     
     # Клавиатура (без кнопки "◀️ Назад", так как она дублирует "🏠 Главное меню")

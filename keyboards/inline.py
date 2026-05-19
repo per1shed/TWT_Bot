@@ -98,17 +98,17 @@ def get_teams_keyboard(teams):
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
-def get_team_actions_keyboard(team_id: int, team_name: str):
-    """Клавиатура действий внутри бригады"""
+def get_team_actions_keyboard(team_id: int, team_name: str = ""):
+    """Клавиатура действий внутри бригады (как у предмета)"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Список работ", callback_data=f"team_tasks_{team_id}")],
         [InlineKeyboardButton(text="Добавить новую работу", callback_data=f"add_team_task_{team_id}")],
+        [InlineKeyboardButton(text="Изменить статус работы", callback_data=f"edit_team_task_{team_id}")],
         [InlineKeyboardButton(text="Файлы бригады", callback_data=f"team_files_{team_id}_0")],
         [InlineKeyboardButton(text="🚪 Покинуть бригаду", callback_data=f"leave_team_{team_id}")],
         [
             InlineKeyboardButton(text="◀️ Назад", callback_data="my_teams"),
             InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
-        ]
+        ],
     ])
 
 
@@ -132,16 +132,16 @@ def get_team_task_status_keyboard(task_id: int, team_id: int):
         [InlineKeyboardButton(text="🟡 Не сдана", callback_data=f"team_status_{task_id}_{team_id}_not_submitted")],
         [InlineKeyboardButton(text="🟢 Сдана", callback_data=f"team_status_{task_id}_{team_id}_submitted")],
         [InlineKeyboardButton(text="🗑 Удалить", callback_data=f"team_delete_task_{task_id}_{team_id}")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data=f"team_tasks_{team_id}")]
+        [InlineKeyboardButton(text="◀️ Назад", callback_data=f"edit_team_task_{team_id}")]
     ])
 
 
 def get_after_action_keyboard(team_id: int):
     """Клавиатура после действия в бригаде"""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Список работ", callback_data=f"team_tasks_{team_id}")],
+        [InlineKeyboardButton(text="Открыть бригаду", callback_data=f"team_select_{team_id}")],
         [InlineKeyboardButton(text="Список бригад", callback_data="my_teams")],
-        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
     ])
 
 
