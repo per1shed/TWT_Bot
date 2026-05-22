@@ -30,10 +30,11 @@ env/
 # Конфиги с секретами
 # ===================
 .env
+.env.*
+!.env.*.example
 .env.local
 .env.production
-config.py
-!config.example.py
+docker-compose.override.yml
 
 # ===================
 # Node.js / Frontend
@@ -43,7 +44,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
-package-lock.json
+# package-lock.json — НЕ игнорировать (нужен для воспроизводимых сборок)
 yarn.lock
 pnpm-lock.yaml
 
@@ -133,6 +134,7 @@ $RECYCLE.BIN/
 # Файлы вашего бота
 # ===================
 bot.log
+uploads/
 *.session
 *.session-journal
 
@@ -161,7 +163,6 @@ config.local.py
 config.dev.py
 config.prod.py
 *.env
-!.env.example
 
 # Файлы с паролями и токенами в любом месте
 **/secrets/**
@@ -203,3 +204,10 @@ user_data/
 *.dump
 *.sql
 *.sql.gz
+*.backup.sql
+
+# SSL / Let's Encrypt (если положите сертификаты в deploy/)
+deploy/**/live/
+deploy/**/*.pem
+deploy/**/*.key
+letsencrypt/

@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface Work {
   id: number;
@@ -50,6 +49,7 @@ interface Team {
 }
 
 const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const telegramId = useTelegramId();
   const [subjects, setSubjects] = useState<{ id: number; name: string; works: Work[]; files: SubjectFile[] }[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,10 +73,10 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const tasksData = await fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`);
+        const tasksData = await fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${telegramId}/tasks`);
         const tasks = tasksData.tasks || [];
 
-        const subjectsData = await fetchJson<{ subjects?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`);
+        const subjectsData = await fetchJson<{ subjects?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${telegramId}/subjects`);
         const userSubjects = subjectsData.subjects || [];
 
         const subjectsArray: Array<{ id: number; name: string; works: Work[]; files: SubjectFile[] }> = [];
@@ -94,7 +94,7 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         }
         setSubjects(subjectsArray);
 
-        const teamsData = await fetchJson<{ teams?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${TELEGRAM_ID}/teams`);
+        const teamsData = await fetchJson<{ teams?: Array<{ id: number; name: string }> }>(`${API_URL}/users/${telegramId}/teams`);
         const userTeams = teamsData.teams || [];
         
         const teamsWithData: Team[] = [];
@@ -125,7 +125,7 @@ const FilesPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
     try {
-      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${telegramId}`, '_blank');
       if (!win) {
         showNotification('Браузер заблокировал открытие файла', 'error');
       }

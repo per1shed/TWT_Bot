@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface Team {
   id: number;
@@ -51,6 +50,7 @@ const CheckGlyph: React.FC<{ className?: string }> = ({ className }) => (
 );
 
 const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
+  const telegramId = useTelegramId();
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -68,7 +68,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
 
   const loadTeams = async () => {
     try {
-      const data = await fetchJson<{ error?: string; teams?: Team[] }>(`${API_URL}/users/${TELEGRAM_ID}/teams`);
+      const data = await fetchJson<{ error?: string; teams?: Team[] }>(`${API_URL}/users/${telegramId}/teams`);
       
       if (data.error) {
         setError(typeof data.error === 'string' ? data.error : 'Ошибка загрузки бригад');
@@ -95,7 +95,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
     setError(null);
     
     try {
-      const data = await fetchJson<{ code?: string }>(`${API_URL}/teams?name=${encodeURIComponent(newTeamName)}&telegram_id=${TELEGRAM_ID}`, {
+      const data = await fetchJson<{ code?: string }>(`${API_URL}/teams?name=${encodeURIComponent(newTeamName)}&telegram_id=${telegramId}`, {
         method: 'POST',
       });
 
@@ -124,7 +124,7 @@ const TeamsPage: React.FC<TeamsPageProps> = ({ onNavigate, onBack }) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           code: joinCode.toUpperCase(),
-          telegram_id: TELEGRAM_ID
+          telegram_id: telegramId
         }),
       });
 

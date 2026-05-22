@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface Subject {
   id: number;
@@ -22,6 +21,7 @@ interface SubjectsPageProps {
 }
 
 const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
+  const telegramId = useTelegramId();
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -41,8 +41,8 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
   const loadSubjects = async () => {
     try {
       const [subjectsData, tasksData] = await Promise.all([
-        fetchJson<{ subjects?: Subject[] }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
-        fetchJson<{ tasks?: UserTask[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`)
+        fetchJson<{ subjects?: Subject[] }>(`${API_URL}/users/${telegramId}/subjects`),
+        fetchJson<{ tasks?: UserTask[] }>(`${API_URL}/users/${telegramId}/tasks`)
       ]);
 
       const tasksBySubjectName = (tasksData.tasks || []).reduce((acc: Record<string, number>, task: UserTask) => {
@@ -81,7 +81,7 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     }
     
     try {
-      await fetchJson(`${API_URL}/users/${TELEGRAM_ID}/subjects?name=${encodeURIComponent(newSubjectName)}`, {
+      await fetchJson(`${API_URL}/users/${telegramId}/subjects?name=${encodeURIComponent(newSubjectName)}`, {
         method: 'POST',
       });
 
@@ -99,7 +99,7 @@ const SubjectsPage: React.FC<SubjectsPageProps> = ({ onNavigate, onBack }) => {
     if (window.confirm(`Удалить предмет "${subjectName}"? Все работы и файлы предмета также будут удалены.`)) {
       setDeletingId(subjectId);
       try {
-        await fetchJson(`${API_URL}/subjects/${subjectId}?telegram_id=${TELEGRAM_ID}`, {
+        await fetchJson(`${API_URL}/subjects/${subjectId}?telegram_id=${telegramId}`, {
           method: 'DELETE',
         });
 

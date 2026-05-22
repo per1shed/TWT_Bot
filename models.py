@@ -2,6 +2,7 @@ from sqlalchemy import (
     create_engine,
     Column,
     Integer,
+    BigInteger,
     String,
     ForeignKey,
     DateTime,
@@ -26,21 +27,21 @@ Base = declarative_base()
 user_team_association = Table(
     "user_team_association",
     Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id")),
-    Column("team_id", Integer, ForeignKey("teams.id")),
+    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
+    Column("team_id", Integer, ForeignKey("teams.id"), primary_key=True),
 )
 
 
 class User(Base):
     __tablename__ = 'users'
     id = Column(Integer, primary_key=True)
-    telegram_id = Column(Integer, unique=True, nullable=False)
+    telegram_id = Column(BigInteger, unique=True, nullable=False)
     username = Column(String, nullable=True)
     is_blocked = Column(Boolean, default=False)
     # Регистрация в боте (для статистики; при миграции заполняется по первым работам/файлам)
     created_at = Column(DateTime, nullable=True)
     # Последнее сообщение с корневым главным меню (для снятия дубля после рассылки)
-    main_menu_message_id = Column(Integer, nullable=True)
+    main_menu_message_id = Column(BigInteger, nullable=True)
     # Последний успешный запрос к веб-API (путь /api/users/<telegram_id>/…)
     webapp_last_seen_at = Column(DateTime, nullable=True)
     
@@ -133,10 +134,10 @@ class BroadcastCampaign(Base):
 
     id = Column(Integer, primary_key=True)
     created_at = Column(DateTime, default=datetime.utcnow)
-    admin_telegram_id = Column(Integer, nullable=False)
+    admin_telegram_id = Column(BigInteger, nullable=False)
     kind = Column(String(16), nullable=False)  # regular | poll
     target = Column(String(16), nullable=False)  # all | single
-    target_user_telegram_id = Column(Integer, nullable=True)
+    target_user_telegram_id = Column(BigInteger, nullable=True)
     content_summary = Column(String(1000), nullable=True)
     poll_question = Column(String(512), nullable=True)
     poll_options_json = Column(Text, nullable=True)
@@ -152,8 +153,8 @@ class BroadcastPollInstance(Base):
     id = Column(Integer, primary_key=True)
     campaign_id = Column(Integer, ForeignKey("broadcast_campaigns.id"), nullable=False, index=True)
     poll_id = Column(String(128), unique=True, nullable=False, index=True)
-    user_telegram_id = Column(Integer, nullable=False)
-    message_id = Column(Integer, nullable=True)
+    user_telegram_id = Column(BigInteger, nullable=False)
+    message_id = Column(BigInteger, nullable=True)
 
     campaign = relationship("BroadcastCampaign", backref="poll_instances")
 
@@ -169,7 +170,7 @@ class PollVote(Base):
     id = Column(Integer, primary_key=True)
     campaign_id = Column(Integer, ForeignKey("broadcast_campaigns.id"), nullable=False, index=True)
     poll_id = Column(String(128), nullable=False, index=True)
-    voter_telegram_id = Column(Integer, nullable=False)
+    voter_telegram_id = Column(BigInteger, nullable=False)
     option_ids_json = Column(String(64), nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -285,6 +286,29 @@ def _backfill_user_created_at():
 
 
 _backfill_user_created_at()
+
+def _pg_bigint_telegram_columns():
+    """PostgreSQL INTEGER не вмещает Telegram user/chat id > 2^31-1."""
+    alters = [
+        "ALTER TABLE users ALTER COLUMN telegram_id TYPE BIGINT",
+        "ALTER TABLE users ALTER COLUMN main_menu_message_id TYPE BIGINT",
+        "ALTER TABLE broadcast_campaigns ALTER COLUMN admin_telegram_id TYPE BIGINT",
+        "ALTER TABLE broadcast_campaigns ALTER COLUMN target_user_telegram_id TYPE BIGINT",
+        "ALTER TABLE broadcast_poll_instances ALTER COLUMN user_telegram_id TYPE BIGINT",
+        "ALTER TABLE broadcast_poll_instances ALTER COLUMN message_id TYPE BIGINT",
+        "ALTER TABLE poll_votes ALTER COLUMN voter_telegram_id TYPE BIGINT",
+    ]
+    with engine.connect() as conn:
+        for sql in alters:
+            try:
+                conn.execute(text(sql))
+            except Exception:
+                pass
+        conn.commit()
+
+
+if not _IS_SQLITE:
+    _pg_bigint_telegram_columns()
 
 if _IS_SQLITE:
     print("✅ База данных готова (SQLite, WAL)")

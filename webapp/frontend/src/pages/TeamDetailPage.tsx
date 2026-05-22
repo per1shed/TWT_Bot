@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface TeamMember {
   id: number;
@@ -33,6 +32,7 @@ interface TeamDetailPageProps {
 }
 
 const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBack }) => {
+  const telegramId = useTelegramId();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [files, setFiles] = useState<TeamFile[]>([]);
   const [tasks, setTasks] = useState<TeamTask[]>([]);
@@ -88,7 +88,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
     const taskData = {
       name: newTaskName,
       category: newTaskCategory,
-      telegram_id: TELEGRAM_ID,
+      telegram_id: telegramId,
       status: 'not_done'
     };
     try {
@@ -122,7 +122,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
     setUploading(true);
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('telegram_id', String(TELEGRAM_ID));
+    formData.append('telegram_id', String(telegramId));
     try {
       await fetchJson(`${API_URL}/teams/${teamId}/upload`, { method: 'POST', body: formData });
       await loadData();
@@ -137,7 +137,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
     try {
-      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${telegramId}`, '_blank');
       if (!win) {
         showNotification('Браузер заблокировал открытие файла', 'error');
       }
@@ -150,7 +150,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
   const handleDeleteFile = async (fileId: number, fileName: string) => {
     if (window.confirm(`Удалить файл "${fileName}"?`)) {
       try {
-        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
+        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${telegramId}`, { method: 'DELETE' });
         await loadData();
         showNotification('Файл удалён', 'success');
       } catch (error) {
@@ -165,7 +165,7 @@ const TeamDetailPage: React.FC<TeamDetailPageProps> = ({ teamId, teamName, onBac
         await fetchJson(`${API_URL}/teams/${teamId}/leave`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ telegram_id: TELEGRAM_ID })
+          body: JSON.stringify({ telegram_id: telegramId })
         });
         showNotification('Вы покинули бригаду', 'success');
         setTimeout(() => onBack(), 1000);

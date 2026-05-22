@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface SettingsPageProps {
   onBack: () => void;
 }
 
 const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
+  const telegramId = useTelegramId();
   const [user, setUser] = useState<any>(null);
   const [stats, setStats] = useState({ subjects: 0, tasks: 0, teams: 0 });
   const [loading, setLoading] = useState(true);
@@ -21,10 +21,10 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   const loadData = async () => {
     try {
       const [userData, subjectsData, tasksData, teamsData] = await Promise.all([
-        fetchJson(`${API_URL}/users/${TELEGRAM_ID}`),
-        fetchJson<{ subjects?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/subjects`),
-        fetchJson<{ tasks?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
-        fetchJson<{ teams?: unknown[] }>(`${API_URL}/users/${TELEGRAM_ID}/teams`)
+        fetchJson(`${API_URL}/users/${telegramId}`),
+        fetchJson<{ subjects?: unknown[] }>(`${API_URL}/users/${telegramId}/subjects`),
+        fetchJson<{ tasks?: unknown[] }>(`${API_URL}/users/${telegramId}/tasks`),
+        fetchJson<{ teams?: unknown[] }>(`${API_URL}/users/${telegramId}/teams`)
       ]);
       
       setUser(userData);

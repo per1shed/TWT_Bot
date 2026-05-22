@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import BottomNav from '../components/BottomNav';
 import LegendStatus from '../components/LegendStatus';
 import { API_URL, fetchJson } from '../utils/api';
-
-const TELEGRAM_ID = 5007535736;
+import { useTelegramId } from '../context/TelegramContext';
 
 interface Work {
   id: number;
@@ -28,6 +27,7 @@ interface WorksPageProps {
 }
 
 const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack }) => {
+  const telegramId = useTelegramId();
   const [works, setWorks] = useState<Work[]>([]);
   const [files, setFiles] = useState<SubjectFile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,7 +61,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
     setLoading(true);
     try {
       const [tasksData, filesData] = await Promise.all([
-        fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${TELEGRAM_ID}/tasks`),
+        fetchJson<{ tasks?: Work[] }>(`${API_URL}/users/${telegramId}/tasks`),
         fetchJson<{ files?: SubjectFile[] }>(`${API_URL}/subjects/${subjectId}/files`)
       ]);
 
@@ -97,7 +97,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
       status: 'not_done'
     };
     try {
-      await fetchJson(`${API_URL}/users/${TELEGRAM_ID}/tasks`, {
+      await fetchJson(`${API_URL}/users/${telegramId}/tasks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(taskData),
@@ -128,7 +128,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
     setUploading(true);
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('telegram_id', String(TELEGRAM_ID));
+    formData.append('telegram_id', String(telegramId));
     try {
       await fetchJson(`${API_URL}/subjects/${subjectId}/upload`, { method: 'POST', body: formData });
       await loadFilesOnly();
@@ -143,7 +143,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
 
   const handleDownloadFile = (fileId: number, fileName: string) => {
     try {
-      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${TELEGRAM_ID}`, '_blank');
+      const win = window.open(`${API_URL}/files/${fileId}/download?telegram_id=${telegramId}`, '_blank');
       if (!win) {
         showNotification('Браузер заблокировал открытие файла', 'error');
       }
@@ -156,7 +156,7 @@ const WorksPage: React.FC<WorksPageProps> = ({ subjectId, subjectName, onBack })
   const handleDeleteFile = async (fileId: number, fileName: string) => {
     if (window.confirm(`Удалить файл "${fileName}"?`)) {
       try {
-        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${TELEGRAM_ID}`, { method: 'DELETE' });
+        await fetchJson(`${API_URL}/files/${fileId}?telegram_id=${telegramId}`, { method: 'DELETE' });
         await loadFilesOnly();
         showNotification('Файл удалён', 'success');
       } catch (error) {

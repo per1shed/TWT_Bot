@@ -1,0 +1,78 @@
+# Тома:
+#   pgdata       — данные PostgreSQL (переживают перезапуск контейнеров)
+#   twt_uploads  — загруженные файлы бота (UPLOADS_DIR)
+#
+# БД: сервис db. Бот и API подключаются по DATABASE_URL → host db:5432 (внутри сети Docker).
+# С ноутбука (DBeaver и т.п.): host = IP сервера, port = POSTGRES_PORT (см. .env).
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-twt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_env}
+      POSTGRES_DB: ${POSTGRES_DB:-twt_bot}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Проброс на хост: подключение с ноутбука к серверу:5432
+      # POSTGRES_PUBLISH_HOST=127.0.0.1 — только с самого сервера (безопаснее + SSH-туннель)
+      # POSTGRES_PUBLISH_HOST=0.0.0.0   — слушать все интерфейсы (доступ по IP VPS)
+      - "${POSTGRES_PUBLISH_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-twt} -d ${POSTGRES_DB:-twt_bot}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-twt}:${POSTGRES_PASSWORD:-change_me_in_env}@db:5432/${POSTGRES_DB:-twt_bot}
+      UPLOADS_DIR: /data/uploads
+    volumes:
+      - twt_uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: webapp/backend/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-twt}:${POSTGRES_PASSWORD:-change_me_in_env}@db:5432/${POSTGRES_DB:-twt_bot}
+    depends_on:
+      db:
+        condition: service_healthy
+      bot:
+        condition: service_started
+    restart: unless-stopped
+    expose:
+      - "8001"
+
+  web:
+    build:
+      context: .
+      dockerfile: webapp/frontend/Dockerfile
+      args:
+        REACT_APP_API_URL: ${REACT_APP_API_URL}
+        REACT_APP_WEBAPP_DOMAIN: ${WEBAPP_DOMAIN}
+    env_file: .env
+    environment:
+      WEBAPP_DOMAIN: ${WEBAPP_DOMAIN}
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  twt_uploads:

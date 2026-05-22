@@ -52,12 +52,15 @@ pip install -r requirements.txt
 
 ```env
 BOT_TOKEN=your_telegram_bot_token
+DATABASE_URL=postgresql://user:pass@localhost:5432/twt_bot
 WELCOME_STICKER=
 ADMIN_IDS=
 SUPPORT_GROUP_ID=
 ```
 
-Обязательное поле: `BOT_TOKEN` (взять у [@BotFather](https://t.me/BotFather)).
+Обязательное: `BOT_TOKEN`. Для продакшена — **PostgreSQL** (`DATABASE_URL`). Без `DATABASE_URL` используется SQLite (`TWT_Bot.db`) для локальной разработки.
+
+Деплой в Docker: см. [DEPLOY.md](DEPLOY.md).
 
 ### 3) Запустите бота
 

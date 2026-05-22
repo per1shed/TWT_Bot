@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+*.db
+*.db-*
+.env
+.env.*
+bot.log
+webapp/frontend/node_modules
+webapp/frontend/build
+uploads
+*.md
+!DEPLOY.md
+.cursor
+terminals
