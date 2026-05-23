@@ -9,8 +9,9 @@ from handlers.middlewares import BlockCheckMiddleware
 from handlers.error_handler import router as error_router, configure_error_handler
 from handlers.support import router as support_router
 
-# Время запуска бота для uptime
+# Время запуска бота для uptime (для /admin uptime)
 start_time = time.time()
+admin.start_time = start_time
 
 # Настройка логирования
 logging.basicConfig(
@@ -22,10 +23,6 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger(__name__)
-
-# Сохраняем start_time в глобальную переменную для доступа из admin
-import handlers.admin
-handlers.admin.start_time = start_time
 
 async def main():
     print("🚀 Запуск TWT Bot...")

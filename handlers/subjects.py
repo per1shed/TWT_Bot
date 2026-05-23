@@ -1,17 +1,30 @@
+import logging
+
 from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from models import SessionLocal, User, Subject, Task
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from models import (
+    SessionLocal,
+    User,
+    Subject,
+    Task,
+    sync_postgres_sequence,
+    _IS_SQLITE,
+)
 from handlers.text_utils import get_message_name_input, escape_markdown
 from handlers.input_feedback import (
     SUBJECT_NAME_PROMPT,
     SAVE_ERROR_GENERIC,
+    SUBJECT_DUPLICATE_NAME_ERROR,
     send_input_flow_failure,
 )
 from main_menu_tracking import clear_main_menu_message_id
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 class SubjectStates(StatesGroup):
     waiting_for_subject_name = State()
@@ -35,9 +48,22 @@ async def show_subjects(callback: types.CallbackQuery, state: FSMContext):
     clear_main_menu_message_id(callback.from_user.id)
 
     session = SessionLocal()
-    user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
-    subjects = session.query(Subject).filter_by(user_id=user.id).all()
-    
+    try:
+        user = session.query(User).filter_by(telegram_id=callback.from_user.id).first()
+        if not user:
+            await callback.message.edit_text(
+                "❌ Профиль не найден. Нажмите /start, чтобы зарегистрироваться в боте.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+                ]),
+            )
+            await callback.answer()
+            return
+
+        subjects = session.query(Subject).filter_by(user_id=user.id).all()
+    finally:
+        session.close()
+
     if not subjects:
         text = "📭 У вас пока нет предметов."
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -56,7 +82,6 @@ async def show_subjects(callback: types.CallbackQuery, state: FSMContext):
     
     await callback.message.edit_text(text, reply_markup=keyboard)
     await callback.answer()
-    session.close()
 
 async def render_subject_tasks_for_callback(callback: types.CallbackQuery, subject_id: int) -> bool:
     """Отрисовать экран работ предмета (для callback). Возвращает False, если предмет не найден."""
@@ -138,6 +163,33 @@ def _subject_name_cancel_kb():
     ])
 
 
+def _subject_integrity_user_message(exc: IntegrityError) -> str | None:
+    """Текст для пользователя или None, если нужна починка sequence (pkey)."""
+    diag = getattr(getattr(exc, "orig", None), "diag", None)
+    constraint = (getattr(diag, "constraint_name", None) or str(exc)).lower()
+    if "pkey" in constraint:
+        return None
+    if "name" in constraint or "subjects" in constraint:
+        return SUBJECT_DUPLICATE_NAME_ERROR
+    return SAVE_ERROR_GENERIC
+
+
+def _insert_subject(telegram_id: int, subject_name: str) -> None:
+    """Сохранить предмет; при ошибке — rollback и проброс исключения."""
+    session = SessionLocal()
+    try:
+        user = session.query(User).filter_by(telegram_id=telegram_id).first()
+        if not user:
+            raise LookupError("user_not_found")
+        session.add(Subject(name=subject_name, user_id=user.id))
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @router.callback_query(lambda c: c.data == "add_subject")
 async def add_subject_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
@@ -156,24 +208,52 @@ async def add_subject_name(message: types.Message, state: FSMContext):
             await send_input_flow_failure(message, SUBJECT_NAME_PROMPT, cancel_kb)
             return
 
-        session = SessionLocal()
         try:
-            user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-            if not user:
-                await message.answer("❌ Пользователь не найден. Нажмите /start.")
+            _insert_subject(message.from_user.id, subject_name)
+        except LookupError:
+            await message.answer("❌ Пользователь не найден. Нажмите /start.")
+            return
+        except IntegrityError as exc:
+            logger.exception("Не удалось добавить предмет (IntegrityError): %s", subject_name)
+            user_note = _subject_integrity_user_message(exc)
+            if not _IS_SQLITE and user_note is None:
+                try:
+                    sync_postgres_sequence("subjects")
+                    _insert_subject(message.from_user.id, subject_name)
+                except IntegrityError as retry_exc:
+                    user_note = _subject_integrity_user_message(retry_exc) or SAVE_ERROR_GENERIC
+                    await send_input_flow_failure(
+                        message, SUBJECT_NAME_PROMPT, cancel_kb, note=user_note
+                    )
+                    return
+                except Exception:
+                    await send_input_flow_failure(
+                        message, SUBJECT_NAME_PROMPT, cancel_kb, note=SAVE_ERROR_GENERIC
+                    )
+                    return
+            else:
+                await send_input_flow_failure(
+                    message,
+                    SUBJECT_NAME_PROMPT,
+                    cancel_kb,
+                    note=user_note or SAVE_ERROR_GENERIC,
+                )
                 return
-
-            subject = Subject(name=subject_name, user_id=user.id)
-            session.add(subject)
-            session.commit()
+        except OperationalError:
+            logger.exception("Не удалось добавить предмет (БД недоступна)")
+            await send_input_flow_failure(
+                message,
+                SUBJECT_NAME_PROMPT,
+                cancel_kb,
+                note="❌ База данных временно недоступна. Попробуйте через минуту.",
+            )
+            return
         except Exception:
-            session.rollback()
+            logger.exception("Не удалось добавить предмет")
             await send_input_flow_failure(
                 message, SUBJECT_NAME_PROMPT, cancel_kb, note=SAVE_ERROR_GENERIC
             )
             return
-        finally:
-            session.close()
     except Exception:
         await send_input_flow_failure(message, SUBJECT_NAME_PROMPT, cancel_kb)
         return

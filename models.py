@@ -307,8 +307,93 @@ def _pg_bigint_telegram_columns():
         conn.commit()
 
 
+_PG_ID_SEQUENCE_TABLES = (
+    "users",
+    "teams",
+    "subjects",
+    "tasks",
+    "team_tasks",
+    "files",
+    "broadcast_campaigns",
+    "broadcast_poll_instances",
+    "poll_votes",
+    "broadcast_pin_settings",
+    "broadcast_pin_log",
+)
+
+
+def _resolve_pg_id_sequence(conn, table: str) -> str | None:
+    """Имя sequence для id; fallback на public.{table}_id_seq если pg_get_serial_sequence пустой."""
+    seq = conn.execute(
+        text("SELECT pg_get_serial_sequence(:tbl, 'id')"),
+        {"tbl": table},
+    ).scalar()
+    if seq:
+        return seq
+    candidate = f"public.{table}_id_seq"
+    if conn.execute(text("SELECT to_regclass(:seq_name)"), {"seq_name": candidate}).scalar():
+        return candidate
+    return None
+
+
+def _set_sequence_to_max_id(conn, table: str, seq: str) -> None:
+    conn.execute(
+        text(
+            f"SELECT setval("
+            f"CAST(:seq AS regclass), "
+            f"GREATEST(COALESCE((SELECT MAX(id) FROM {table}), 0), 1), "
+            f"(SELECT MAX(id) IS NOT NULL FROM {table}))"
+        ),
+        {"seq": seq},
+    )
+
+
+def sync_postgres_sequence(table: str, pg_engine=None) -> bool:
+    """Синхронизировать sequence одной таблицы (для subjects — при сбое только у предметов)."""
+    if _IS_SQLITE or table not in _PG_ID_SEQUENCE_TABLES:
+        return False
+    pg_engine = pg_engine or engine
+    with pg_engine.begin() as conn:
+        seq = _resolve_pg_id_sequence(conn, table)
+        if not seq:
+            return False
+        _set_sequence_to_max_id(conn, table, seq)
+    return True
+
+
+def sync_postgres_sequences_for_engine(pg_engine) -> int:
+    """
+    Синхронизирует SERIAL/IDENTITY с MAX(id) на указанном PostgreSQL engine.
+    Нужно после migrate_sqlite_to_postgres: INSERT с явными id не двигает sequence.
+    """
+    if str(pg_engine.url).drivername.startswith("sqlite"):
+        return 0
+    fixed = 0
+    with pg_engine.begin() as conn:
+        for table in _PG_ID_SEQUENCE_TABLES:
+            seq = _resolve_pg_id_sequence(conn, table)
+            if not seq:
+                continue
+            _set_sequence_to_max_id(conn, table, seq)
+            fixed += 1
+    return fixed
+
+
+def sync_postgres_sequences() -> int:
+    """Синхронизация sequence для engine из DATABASE_URL (бот / API)."""
+    if _IS_SQLITE:
+        return 0
+    return sync_postgres_sequences_for_engine(engine)
+
+
 if not _IS_SQLITE:
     _pg_bigint_telegram_columns()
+    try:
+        n = sync_postgres_sequences()
+        if n:
+            print(f"✅ PostgreSQL: синхронизированы последовательности id ({n} таблиц)")
+    except Exception as exc:
+        print(f"⚠️ Не удалось синхронизировать последовательности PostgreSQL: {exc}")
 
 if _IS_SQLITE:
     print("✅ База данных готова (SQLite, WAL)")
