@@ -1,8 +1,13 @@
+import logging
+
 from aiogram import Router, types
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from sqlalchemy.exc import IntegrityError, OperationalError
+
 from models import SessionLocal, User, Team, TeamTask
+from handlers.postgres_save import integrity_constraint_name, run_with_pkey_sequence_retry
 from datetime import datetime
 from keyboards.inline import get_teams_keyboard, get_teams_menu_keyboard, get_after_action_keyboard, get_team_task_status_keyboard, get_team_actions_keyboard, get_new_team_keyboard
 from main_menu_tracking import clear_main_menu_message_id
@@ -23,6 +28,8 @@ from handlers.input_feedback import (
 )
 
 router = Router()
+logger = logging.getLogger(__name__)
+
 
 class TeamStates(StatesGroup):
     waiting_for_team_name = State()
@@ -173,39 +180,79 @@ async def create_team_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@router.message(TeamStates.waiting_for_team_name)
-async def create_team_name(message: types.Message, state: FSMContext):
-    cancel_kb = _new_team_menu_cancel_kb()
-    try:
-        team_name = get_message_name_input(message)
-        if not team_name:
-            await send_input_flow_failure(message, TEAM_NAME_PROMPT, cancel_kb)
-            return
-
+def _insert_team(telegram_id: int, team_name: str) -> tuple[int, str]:
+    """Создать бригаду; при коллизии invite_code — новый код (до 3 попыток)."""
+    last_error: IntegrityError | None = None
+    for _ in range(3):
+        invite_code = generate_invite_code()
         session = SessionLocal()
-        team_id = None
-        invite_code = None
         try:
-            user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+            user = session.query(User).filter_by(telegram_id=telegram_id).first()
             if not user:
-                await message.answer("❌ Пользователь не найден. Нажмите /start.")
-                return
-
-            invite_code = generate_invite_code()
+                raise LookupError("user_not_found")
             team = Team(name=team_name, invite_code=invite_code, created_by=user.id)
             session.add(team)
             session.flush()
             team_id = team.id
             user.teams.append(team)
             session.commit()
+            return team_id, invite_code
+        except IntegrityError as exc:
+            session.rollback()
+            last_error = exc
+            if "invite_code" in integrity_constraint_name(exc):
+                continue
+            raise
         except Exception:
             session.rollback()
+            raise
+        finally:
+            session.close()
+    if last_error:
+        raise last_error
+    raise RuntimeError("team insert failed")
+
+
+@router.message(TeamStates.waiting_for_team_name)
+async def create_team_name(message: types.Message, state: FSMContext):
+    cancel_kb = _new_team_menu_cancel_kb()
+    team_id = None
+    invite_code = None
+    try:
+        team_name = get_message_name_input(message)
+        if not team_name:
+            await send_input_flow_failure(message, TEAM_NAME_PROMPT, cancel_kb)
+            return
+
+        try:
+            team_id, invite_code = run_with_pkey_sequence_retry(
+                "teams",
+                lambda: _insert_team(message.from_user.id, team_name),
+                log_label=f"создание бригады «{team_name}»",
+            )
+        except LookupError:
+            await message.answer("❌ Пользователь не найден. Нажмите /start.")
+            return
+        except IntegrityError:
             await send_input_flow_failure(
                 message, TEAM_NAME_PROMPT, cancel_kb, note=SAVE_ERROR_GENERIC
             )
             return
-        finally:
-            session.close()
+        except OperationalError:
+            logger.exception("Не удалось создать бригаду (БД недоступна)")
+            await send_input_flow_failure(
+                message,
+                TEAM_NAME_PROMPT,
+                cancel_kb,
+                note="❌ База данных временно недоступна. Попробуйте через минуту.",
+            )
+            return
+        except Exception:
+            logger.exception("Не удалось создать бригаду")
+            await send_input_flow_failure(
+                message, TEAM_NAME_PROMPT, cancel_kb, note=SAVE_ERROR_GENERIC
+            )
+            return
     except Exception:
         await send_input_flow_failure(message, TEAM_NAME_PROMPT, cancel_kb)
         return
@@ -400,45 +447,74 @@ async def save_team_task(message: types.Message, state: FSMContext):
             return
 
         category = data.get("category", "Упражнение")
-        session = SessionLocal()
-        detail_text = None
-        try:
-            user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
-            if not user or not team_id:
-                await message.answer("❌ Ошибка: откройте бригаду снова и повторите добавление работы.")
-                await state.clear()
-                return
 
-            team = session.query(Team).filter_by(id=team_id).first()
-            if not team:
-                await message.answer("❌ Бригада не найдена. Откройте бригаду снова.")
-                await state.clear()
-                return
-            team_task = TeamTask(
-                name=task_name,
-                category=category,
-                team_id=team_id,
-                subject_id=None,
-                created_by=user.id,
-                status="not_done",
+        def _save() -> tuple[str, str]:
+            session = SessionLocal()
+            try:
+                user = session.query(User).filter_by(telegram_id=message.from_user.id).first()
+                if not user or not team_id:
+                    raise LookupError("bad_session")
+                team = session.query(Team).filter_by(id=team_id).first()
+                if not team:
+                    raise LookupError("team_not_found")
+                team_task = TeamTask(
+                    name=task_name,
+                    category=category,
+                    team_id=team_id,
+                    subject_id=None,
+                    created_by=user.id,
+                    status="not_done",
+                )
+                session.add(team_task)
+                session.commit()
+                team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
+                return build_team_detail_text(team, team_tasks), team.name
+            except Exception:
+                session.rollback()
+                raise
+            finally:
+                session.close()
+
+        try:
+            detail_text, team_name = run_with_pkey_sequence_retry(
+                "team_tasks",
+                _save,
+                log_label=f"добавление работы бригады «{task_name}»",
             )
-            session.add(team_task)
-            session.commit()
-            team_tasks = session.query(TeamTask).filter_by(team_id=team_id).all()
-            detail_text = build_team_detail_text(team, team_tasks)
-        except Exception:
-            session.rollback()
+        except LookupError as exc:
+            if str(exc) == "team_not_found":
+                await message.answer("❌ Бригада не найдена. Откройте бригаду снова.")
+            else:
+                await message.answer(
+                    "❌ Ошибка: откройте бригаду снова и повторите добавление работы."
+                )
+            await state.clear()
+            return
+        except IntegrityError:
             await send_input_flow_failure(
                 message, TEAM_TASK_NAME_PROMPT, kb, note=SAVE_ERROR_GENERIC
             )
             return
-        finally:
-            session.close()
+        except OperationalError:
+            logger.exception("Не удалось добавить работу бригады (БД недоступна)")
+            await send_input_flow_failure(
+                message,
+                TEAM_TASK_NAME_PROMPT,
+                kb,
+                note="❌ База данных временно недоступна. Попробуйте через минуту.",
+            )
+            return
+        except Exception:
+            logger.exception("Не удалось добавить работу бригады")
+            await send_input_flow_failure(
+                message, TEAM_TASK_NAME_PROMPT, kb, note=SAVE_ERROR_GENERIC
+            )
+            return
 
         await message.answer(
             detail_text,
             parse_mode="Markdown",
-            reply_markup=get_team_actions_keyboard(team_id, team.name),
+            reply_markup=get_team_actions_keyboard(team_id, team_name),
         )
         await state.clear()
     except Exception:

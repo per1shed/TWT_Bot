@@ -67,8 +67,9 @@ services:
     env_file: .env
     environment:
       WEBAPP_DOMAIN: ${WEBAPP_DOMAIN}
+    # 8080 на хосте: системный nginx (80/443) проксирует сюда; не занимаем :80
     ports:
-      - "80:80"
+      - "127.0.0.1:8080:80"
     depends_on:
       - api
     restart: unless-stopped

@@ -59,7 +59,15 @@ Menu Button / Web App URL = значение `WEBAPP_URL` (только **HTTPS*
 
 ## 4. HTTPS
 
-См. `deploy/nginx-ssl.example.conf` — certbot или Caddy перед контейнером `web` (порт 80).
+Системный nginx на VPS слушает **80/443**. Контейнер `web` проброшен на **`127.0.0.1:8080`** (см. `docker-compose.yml`).
+
+В конфиге nginx на хосте:
+
+```nginx
+proxy_pass http://127.0.0.1:8080;
+```
+
+См. `deploy/nginx-ssl.example.conf` — certbot или Caddy перед контейнером `web`.
 
 ## Перенос с SQLite
 

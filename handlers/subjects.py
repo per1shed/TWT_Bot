@@ -6,13 +6,10 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from models import (
-    SessionLocal,
-    User,
-    Subject,
-    Task,
-    sync_postgres_sequence,
-    _IS_SQLITE,
+from models import SessionLocal, User, Subject, Task
+from handlers.postgres_save import (
+    is_pkey_integrity_error,
+    run_with_pkey_sequence_retry,
 )
 from handlers.text_utils import get_message_name_input, escape_markdown
 from handlers.input_feedback import (
@@ -164,11 +161,10 @@ def _subject_name_cancel_kb():
 
 
 def _subject_integrity_user_message(exc: IntegrityError) -> str | None:
-    """Текст для пользователя или None, если нужна починка sequence (pkey)."""
-    diag = getattr(getattr(exc, "orig", None), "diag", None)
-    constraint = (getattr(diag, "constraint_name", None) or str(exc)).lower()
-    if "pkey" in constraint:
+    """Текст для пользователя или None, если ошибка уже обработана через sequence."""
+    if is_pkey_integrity_error(exc):
         return None
+    constraint = str(exc).lower()
     if "name" in constraint or "subjects" in constraint:
         return SUBJECT_DUPLICATE_NAME_ERROR
     return SAVE_ERROR_GENERIC
@@ -209,36 +205,20 @@ async def add_subject_name(message: types.Message, state: FSMContext):
             return
 
         try:
-            _insert_subject(message.from_user.id, subject_name)
+            run_with_pkey_sequence_retry(
+                "subjects",
+                lambda: _insert_subject(message.from_user.id, subject_name),
+                log_label=f"добавление предмета «{subject_name}»",
+            )
         except LookupError:
             await message.answer("❌ Пользователь не найден. Нажмите /start.")
             return
         except IntegrityError as exc:
-            logger.exception("Не удалось добавить предмет (IntegrityError): %s", subject_name)
-            user_note = _subject_integrity_user_message(exc)
-            if not _IS_SQLITE and user_note is None:
-                try:
-                    sync_postgres_sequence("subjects")
-                    _insert_subject(message.from_user.id, subject_name)
-                except IntegrityError as retry_exc:
-                    user_note = _subject_integrity_user_message(retry_exc) or SAVE_ERROR_GENERIC
-                    await send_input_flow_failure(
-                        message, SUBJECT_NAME_PROMPT, cancel_kb, note=user_note
-                    )
-                    return
-                except Exception:
-                    await send_input_flow_failure(
-                        message, SUBJECT_NAME_PROMPT, cancel_kb, note=SAVE_ERROR_GENERIC
-                    )
-                    return
-            else:
-                await send_input_flow_failure(
-                    message,
-                    SUBJECT_NAME_PROMPT,
-                    cancel_kb,
-                    note=user_note or SAVE_ERROR_GENERIC,
-                )
-                return
+            user_note = _subject_integrity_user_message(exc) or SAVE_ERROR_GENERIC
+            await send_input_flow_failure(
+                message, SUBJECT_NAME_PROMPT, cancel_kb, note=user_note
+            )
+            return
         except OperationalError:
             logger.exception("Не удалось добавить предмет (БД недоступна)")
             await send_input_flow_failure(

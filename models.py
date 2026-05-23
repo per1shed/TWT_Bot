@@ -366,7 +366,7 @@ def sync_postgres_sequences_for_engine(pg_engine) -> int:
     Синхронизирует SERIAL/IDENTITY с MAX(id) на указанном PostgreSQL engine.
     Нужно после migrate_sqlite_to_postgres: INSERT с явными id не двигает sequence.
     """
-    if str(pg_engine.url).drivername.startswith("sqlite"):
+    if pg_engine.url.drivername.startswith("sqlite"):
         return 0
     fixed = 0
     with pg_engine.begin() as conn:

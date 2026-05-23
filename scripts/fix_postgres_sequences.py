@@ -23,10 +23,11 @@ def main() -> None:
         print("DATABASE_URL указывает на SQLite — скрипт только для PostgreSQL.", file=sys.stderr)
         sys.exit(1)
     print(f"БД: {DATABASE_URL.split('@')[-1] if '@' in DATABASE_URL else DATABASE_URL}")
-    if sync_postgres_sequence("subjects"):
-        print("subjects: sequence синхронизирован с MAX(id)")
-    else:
-        print("subjects: sequence не найден — проверьте схему таблицы", file=sys.stderr)
+    for table in ("subjects", "teams", "team_tasks"):
+        if sync_postgres_sequence(table):
+            print(f"{table}: sequence синхронизирован с MAX(id)")
+        else:
+            print(f"{table}: sequence не найден", file=sys.stderr)
     n = sync_postgres_sequences()
     print(f"Готово: обновлено последовательностей для {n} таблиц (все таблицы).")
 
