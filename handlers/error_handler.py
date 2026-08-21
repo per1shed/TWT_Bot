@@ -8,9 +8,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from config import ADMIN_IDS
 from bot import bot
-from keyboards.inline import get_main_keyboard
-from main_menu_tracking import MAIN_MENU_MESSAGE_TEXT, replace_main_menu_message
-
+from handlers.subjects import build_hub_for_user
+from main_menu_tracking import replace_main_menu_message
 router = Router()
 logger = logging.getLogger(__name__)
 
@@ -32,17 +31,22 @@ async def _clear_user_fsm(chat_id: int, user_id: int) -> None:
 
 
 async def _send_error_recovery(chat_id: int, user_id: int, user_message: str) -> None:
-    """Сообщение об ошибке + главное меню новым сообщением."""
+    """Сообщение об ошибке + хаб предметов."""
     await _clear_user_fsm(chat_id, user_id)
     try:
         await bot.send_message(chat_id, user_message)
     except Exception:
         pass
     try:
+        built = build_hub_for_user(user_id)
+        if not built:
+            return
+        text, kb = built
         sent = await bot.send_message(
             chat_id,
-            MAIN_MENU_MESSAGE_TEXT,
-            reply_markup=get_main_keyboard(user_id),
+            text,
+            parse_mode="HTML",
+            reply_markup=kb,
         )
         await replace_main_menu_message(user_id, sent.chat.id, sent.message_id)
     except Exception:
@@ -64,7 +68,7 @@ def get_user_friendly_error(error: Exception) -> str:
         return "🔒 Проблема с безопасным соединением. Возможно, нужно включить VPN."
     
     # Ошибки базы данных
-    if "database" in error_str or "sqlite" in error_str or "postgresql" in error_str:
+    if "database" in error_str or "postgresql" in error_str or "psycopg" in error_str:
         return "💾 Ошибка базы данных. Администратор уже уведомлён."
     
     if "integrity" in error_str:

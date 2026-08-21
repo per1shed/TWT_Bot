@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""
-Синхронизация SERIAL/IDENTITY с MAX(id) в PostgreSQL.
-
-Нужно после migrate_sqlite_to_postgres.py, если INSERT падает с duplicate key.
+"""Синхронизация PostgreSQL sequences с MAX(id).
 
   docker compose exec bot python scripts/fix_postgres_sequences.py
 """
@@ -13,23 +10,24 @@ import os
 import sys
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, PROJECT_ROOT)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
-from models import sync_postgres_sequence, sync_postgres_sequences, DATABASE_URL, _IS_SQLITE  # noqa: E402
+from models import (  # noqa: E402
+    DATABASE_URL,
+    sync_postgres_sequence,
+    sync_postgres_sequences,
+    _PG_ID_SEQUENCE_TABLES,
+)
 
 
 def main() -> None:
-    if _IS_SQLITE:
-        print("DATABASE_URL указывает на SQLite — скрипт только для PostgreSQL.", file=sys.stderr)
-        sys.exit(1)
     print(f"БД: {DATABASE_URL.split('@')[-1] if '@' in DATABASE_URL else DATABASE_URL}")
-    for table in ("subjects", "teams", "team_tasks"):
+    for table in _PG_ID_SEQUENCE_TABLES:
         if sync_postgres_sequence(table):
-            print(f"{table}: sequence синхронизирован с MAX(id)")
-        else:
-            print(f"{table}: sequence не найден", file=sys.stderr)
+            print(f"  ok: {table}")
     n = sync_postgres_sequences()
-    print(f"Готово: обновлено последовательностей для {n} таблиц (все таблицы).")
+    print(f"Готово, таблиц: {n}")
 
 
 if __name__ == "__main__":

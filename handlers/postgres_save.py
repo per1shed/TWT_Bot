@@ -8,7 +8,7 @@ from typing import TypeVar
 
 from sqlalchemy.exc import IntegrityError
 
-from models import _IS_SQLITE, sync_postgres_sequence
+from models import sync_postgres_sequence
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def run_with_pkey_sequence_retry(
         return operation()
     except IntegrityError as exc:
         logger.exception("%s (IntegrityError)", log_label)
-        if _IS_SQLITE or not is_pkey_integrity_error(exc):
+        if not is_pkey_integrity_error(exc):
             raise
         sync_postgres_sequence(table)
         return operation()

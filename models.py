@@ -6,7 +6,6 @@ from sqlalchemy import (
     String,
     ForeignKey,
     DateTime,
-    Table,
     Boolean,
     Text,
     UniqueConstraint,
@@ -16,20 +15,11 @@ from sqlalchemy import (
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
 from datetime import datetime
-from config import DATABASE_PATH, DATABASE_URL as CONFIG_DATABASE_URL
+from config import DATABASE_URL as CONFIG_DATABASE_URL
 from contextlib import contextmanager
 
-DATABASE_URL = (CONFIG_DATABASE_URL or "").strip() or f"sqlite:///{DATABASE_PATH}"
-_IS_SQLITE = DATABASE_URL.startswith("sqlite")
+DATABASE_URL = CONFIG_DATABASE_URL.strip()
 Base = declarative_base()
-
-# Таблица связи многие-ко-многим
-user_team_association = Table(
-    "user_team_association",
-    Base.metadata,
-    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("team_id", Integer, ForeignKey("teams.id"), primary_key=True),
-)
 
 
 class User(Base):
@@ -38,32 +28,13 @@ class User(Base):
     telegram_id = Column(BigInteger, unique=True, nullable=False)
     username = Column(String, nullable=True)
     is_blocked = Column(Boolean, default=False)
-    # Регистрация в боте (для статистики; при миграции заполняется по первым работам/файлам)
+    # Регистрация в боте (для статистики; при миграции — по первым работам)
     created_at = Column(DateTime, nullable=True)
-    # Последнее сообщение с корневым главным меню (для снятия дубля после рассылки)
+    # Последнее сообщение с корневым UI (для снятия устаревших кнопок)
     main_menu_message_id = Column(BigInteger, nullable=True)
-    # Последний успешный запрос к веб-API (путь /api/users/<telegram_id>/…)
-    webapp_last_seen_at = Column(DateTime, nullable=True)
-    
+
     subjects = relationship("Subject", back_populates="user", cascade="all, delete-orphan")
     tasks = relationship("Task", back_populates="user", cascade="all, delete-orphan")
-    teams = relationship("Team", secondary=user_team_association, back_populates="members")
-    created_team_tasks = relationship("TeamTask", back_populates="creator", foreign_keys="TeamTask.created_by")
-    files = relationship("File", back_populates="uploader", cascade="all, delete-orphan")
-
-
-class Team(Base):
-    __tablename__ = 'teams'
-    id = Column(Integer, primary_key=True)
-    name = Column(String, nullable=False)
-    invite_code = Column(String, unique=True, nullable=False, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
-    
-    members = relationship("User", secondary=user_team_association, back_populates="teams")
-    team_tasks = relationship("TeamTask", back_populates="team", cascade="all, delete-orphan")
-    creator = relationship("User", foreign_keys=[created_by])
-    files = relationship("File", back_populates="team", cascade="all, delete-orphan")
 
 
 class Subject(Base):
@@ -71,11 +42,9 @@ class Subject(Base):
     id = Column(Integer, primary_key=True)
     name = Column(String, nullable=False)
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
-    
+
     user = relationship("User", back_populates="subjects")
     tasks = relationship("Task", back_populates="subject", cascade="all, delete-orphan")
-    team_tasks = relationship("TeamTask", back_populates="subject", cascade="all, delete-orphan")
-    files = relationship("File", back_populates="subject", cascade="all, delete-orphan")
 
 
 class Task(Base):
@@ -88,44 +57,9 @@ class Task(Base):
     user_id = Column(Integer, ForeignKey('users.id'), nullable=False)
     subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
-    
+
     user = relationship("User", back_populates="tasks")
     subject = relationship("Subject", back_populates="tasks")
-
-
-class TeamTask(Base):
-    __tablename__ = 'team_tasks'
-    id = Column(Integer, primary_key=True)
-    name = Column(String, nullable=False)
-    category = Column(String, default="Командная работа")
-    task_type = Column(String, default="classwork")
-    status = Column(String, default="not_done")
-    team_id = Column(Integer, ForeignKey('teams.id'), nullable=False)
-    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    created_by = Column(Integer, ForeignKey('users.id'), nullable=False)
-    
-    team = relationship("Team", back_populates="team_tasks")
-    subject = relationship("Subject", back_populates="team_tasks")
-    creator = relationship("User", foreign_keys=[created_by], back_populates="created_team_tasks")
-
-
-class File(Base):
-    __tablename__ = 'files'
-    id = Column(Integer, primary_key=True)
-    file_id = Column(String, nullable=False)
-    file_name = Column(String, nullable=False)
-    file_size = Column(Integer, nullable=True)
-    mime_type = Column(String, nullable=True)
-    uploaded_by = Column(Integer, ForeignKey('users.id'), nullable=False)
-    uploaded_at = Column(DateTime, default=datetime.utcnow)
-    
-    subject_id = Column(Integer, ForeignKey('subjects.id'), nullable=True)
-    team_id = Column(Integer, ForeignKey('teams.id'), nullable=True)
-    
-    uploader = relationship("User", back_populates="files")
-    subject = relationship("Subject", back_populates="files")
-    team = relationship("Team", back_populates="files")
 
 
 class BroadcastCampaign(Base):
@@ -201,61 +135,34 @@ class BroadcastPinLog(Base):
 
 
 # Создаём базу данных
-_engine_kwargs: dict = {}
-if _IS_SQLITE:
-    _engine_kwargs["connect_args"] = {"check_same_thread": False}
-else:
-    _engine_kwargs["pool_pre_ping"] = True
-
-engine = create_engine(DATABASE_URL, **_engine_kwargs)
-
-if _IS_SQLITE:
-    with engine.connect() as conn:
-        conn.execute(text("PRAGMA journal_mode=WAL;"))
-        conn.execute(text("PRAGMA cache_size=-20000;"))  # 20MB кэш
-        conn.execute(text("PRAGMA synchronous=NORMAL;"))
-        conn.execute(text("PRAGMA temp_store=MEMORY;"))
-        conn.commit()
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 Base.metadata.create_all(engine)
 
-if _IS_SQLITE:
-    with engine.connect() as conn:
-        cols = conn.execute(text("PRAGMA table_info(users)")).fetchall()
-        col_names = {row[1] for row in cols}
-        if "is_blocked" not in col_names:
-            conn.execute(text("ALTER TABLE users ADD COLUMN is_blocked BOOLEAN DEFAULT 0"))
-            conn.commit()
-
-        if "main_menu_message_id" not in col_names:
-            conn.execute(text("ALTER TABLE users ADD COLUMN main_menu_message_id INTEGER"))
-            conn.commit()
-
-        if "webapp_last_seen_at" not in col_names:
-            conn.execute(text("ALTER TABLE users ADD COLUMN webapp_last_seen_at DATETIME"))
-            conn.commit()
-
-        if "created_at" not in col_names:
-            conn.execute(text("ALTER TABLE users ADD COLUMN created_at DATETIME"))
-            conn.commit()
-
-        conn.execute(
-            text(
-                "UPDATE tasks SET status = 'not_submitted' "
-                "WHERE status IN ('done_not_submitted', 'need_redo')"
-            )
-        )
-        conn.execute(
-            text(
-                "UPDATE team_tasks SET status = 'not_submitted' "
-                "WHERE status IN ('done_not_submitted', 'need_redo')"
-            )
-        )
-        conn.commit()
-
 SessionLocal = sessionmaker(bind=engine)
 
-# Бэкапол users.created_at по первой активности (работы / файлы)
+
+def _drop_removed_feature_tables():
+    """Удалить таблицы бригад/файлов и колонку webapp (функции вырезаны из бота)."""
+    drops = (
+        "DROP TABLE IF EXISTS files CASCADE",
+        "DROP TABLE IF EXISTS team_tasks CASCADE",
+        "DROP TABLE IF EXISTS user_team_association CASCADE",
+        "DROP TABLE IF EXISTS teams CASCADE",
+        "ALTER TABLE users DROP COLUMN IF EXISTS webapp_last_seen_at",
+    )
+    with engine.begin() as conn:
+        for sql in drops:
+            try:
+                conn.execute(text(sql))
+            except Exception:
+                pass
+
+
+_drop_removed_feature_tables()
+
+
+# Бэкапол users.created_at по первой работе
 def _backfill_user_created_at():
     s = SessionLocal()
     try:
@@ -265,18 +172,10 @@ def _backfill_user_created_at():
         task_first = dict(
             s.query(Task.user_id, func.min(Task.created_at)).group_by(Task.user_id).all()
         )
-        file_first = dict(
-            s.query(File.uploaded_by, func.min(File.uploaded_at)).group_by(File.uploaded_by).all()
-        )
         from datetime import datetime as dt
 
         for u in need:
-            candidates = []
-            if u.id in task_first and task_first[u.id]:
-                candidates.append(task_first[u.id])
-            if u.id in file_first and file_first[u.id]:
-                candidates.append(file_first[u.id])
-            u.created_at = min(candidates) if candidates else dt.utcnow()
+            u.created_at = task_first.get(u.id) or dt.utcnow()
         s.commit()
     except Exception:
         s.rollback()
@@ -309,11 +208,8 @@ def _pg_bigint_telegram_columns():
 
 _PG_ID_SEQUENCE_TABLES = (
     "users",
-    "teams",
     "subjects",
     "tasks",
-    "team_tasks",
-    "files",
     "broadcast_campaigns",
     "broadcast_poll_instances",
     "poll_votes",
@@ -350,7 +246,7 @@ def _set_sequence_to_max_id(conn, table: str, seq: str) -> None:
 
 def sync_postgres_sequence(table: str, pg_engine=None) -> bool:
     """Синхронизировать sequence одной таблицы (для subjects — при сбое только у предметов)."""
-    if _IS_SQLITE or table not in _PG_ID_SEQUENCE_TABLES:
+    if table not in _PG_ID_SEQUENCE_TABLES:
         return False
     pg_engine = pg_engine or engine
     with pg_engine.begin() as conn:
@@ -362,12 +258,7 @@ def sync_postgres_sequence(table: str, pg_engine=None) -> bool:
 
 
 def sync_postgres_sequences_for_engine(pg_engine) -> int:
-    """
-    Синхронизирует SERIAL/IDENTITY с MAX(id) на указанном PostgreSQL engine.
-    Нужно после migrate_sqlite_to_postgres: INSERT с явными id не двигает sequence.
-    """
-    if pg_engine.url.drivername.startswith("sqlite"):
-        return 0
+    """Синхронизирует SERIAL/IDENTITY с MAX(id) на указанном PostgreSQL engine."""
     fixed = 0
     with pg_engine.begin() as conn:
         for table in _PG_ID_SEQUENCE_TABLES:
@@ -380,25 +271,19 @@ def sync_postgres_sequences_for_engine(pg_engine) -> int:
 
 
 def sync_postgres_sequences() -> int:
-    """Синхронизация sequence для engine из DATABASE_URL (бот / API)."""
-    if _IS_SQLITE:
-        return 0
+    """Синхронизация sequence для engine из DATABASE_URL."""
     return sync_postgres_sequences_for_engine(engine)
 
 
-if not _IS_SQLITE:
-    _pg_bigint_telegram_columns()
-    try:
-        n = sync_postgres_sequences()
-        if n:
-            print(f"✅ PostgreSQL: синхронизированы последовательности id ({n} таблиц)")
-    except Exception as exc:
-        print(f"⚠️ Не удалось синхронизировать последовательности PostgreSQL: {exc}")
+_pg_bigint_telegram_columns()
+try:
+    n = sync_postgres_sequences()
+    if n:
+        print(f"✅ PostgreSQL: синхронизированы последовательности id ({n} таблиц)")
+except Exception as exc:
+    print(f"⚠️ Не удалось синхронизировать последовательности PostgreSQL: {exc}")
 
-if _IS_SQLITE:
-    print("✅ База данных готова (SQLite, WAL)")
-else:
-    print("✅ База данных готова (PostgreSQL)")
+print("✅ База данных готова (PostgreSQL)")
 
 
 @contextmanager

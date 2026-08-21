@@ -1,47 +1,69 @@
 """
-Единые сообщения при неверном вводе имени/категории/кода: уведомление + повтор предыдущей подсказки.
+Единые сообщения при неверном вводе имени/категории: уведомление + повтор подсказки.
 """
+
+from html import escape as html_escape
 
 from aiogram import types
 from aiogram.types import InlineKeyboardMarkup
 
-# Подсказки должны совпадать с тем, что пользователь видел до ввода
-SUBJECT_NAME_PROMPT = "📝 Введите название предмета:"
-TEAM_NAME_PROMPT = "Введите название бригады:"
-INVITE_CODE_PROMPT = (
-    "🔑 Введите код приглашения для вступления в бригаду:\n\n"
-    "Код должен быть скопирован полностью, включая все буквы и цифры."
-)
-CUSTOM_CATEGORY_PROMPT = (
-    "📝 Введите название своей категории:\n\n"
-    "Например: 'Презентация', 'Тест', 'Экзамен' и т.д."
-)
-TEAM_TASK_NAME_PROMPT = "Введите название командной работы:"
-TASK_NAME_PROMPT = "Введите название работы:"
+from main_menu_tracking import answer_with_active_ui
+from premium_emoji import pack_html
 
+
+def subject_name_prompt() -> str:
+    return pack_html("📝 Введите название предмета:")
+
+
+def rename_subject_prompt() -> str:
+    return pack_html("✏️ Введите новое название предмета:")
+
+
+def rename_task_prompt(task_name: str) -> str:
+    """Подсказка переименования работы с премиум-✏️ и текущим названием."""
+    safe = html_escape((task_name or "").strip() or "работы")
+    return pack_html(f"✏️ Введите новое название работы вместо {safe}:")
+
+
+def format_error() -> str:
+    return pack_html(
+        "❌ Такой формат данных не подходит. "
+        "Отправьте обычный текст в сообщении или стикер с emoji. "
+        "Подписи к фото, видео и файлам не учитываются."
+    )
+
+
+def save_error_generic() -> str:
+    return pack_html("❌ Не удалось сохранить. Попробуйте ввести данные ещё раз.")
+
+
+def subject_duplicate_name_error() -> str:
+    return pack_html(
+        "❌ Предмет с таким названием уже есть. Введите другое название:"
+    )
+
+
+def wrong_input_use_inline_buttons() -> str:
+    return pack_html(
+        "⚠️ Сейчас нужно нажать одну из кнопок под сообщением бота, "
+        "а не отправлять такой ввод."
+    )
+
+
+# Plain strings for note= in send_input_flow_failure (pack_html applied there)
 FORMAT_ERROR = (
     "❌ Такой формат данных не подходит. "
     "Отправьте обычный текст в сообщении или стикер с emoji. "
     "Подписи к фото, видео и файлам не учитываются."
 )
-
-CATEGORY_LENGTH_ERROR = "❌ Название категории не должно превышать 30 символов."
-
-INVITE_CODE_FORMAT_ERROR = (
-    "❌ Введите код одной строкой текстом (буквы и цифры), как в сообщении с приглашением."
-)
-
-INVITE_CODE_WRONG_ERROR = "❌ Код не найден. Проверьте и введите снова."
-
 SAVE_ERROR_GENERIC = "❌ Не удалось сохранить. Попробуйте ввести данные ещё раз."
-
 SUBJECT_DUPLICATE_NAME_ERROR = (
     "❌ Предмет с таким названием уже есть. Введите другое название:"
 )
-
 WRONG_INPUT_USE_INLINE_BUTTONS = (
     "⚠️ Сейчас нужно нажать одну из кнопок под сообщением бота, а не отправлять такой ввод."
 )
+RENAME_SUBJECT_PROMPT = "✏️ Введите новое название предмета:"
 
 
 async def send_input_flow_failure(
@@ -50,9 +72,12 @@ async def send_input_flow_failure(
     reply_markup: InlineKeyboardMarkup | None = None,
     *,
     note: str | None = None,
-    parse_mode: str | None = None,
+    parse_mode: str | None = "HTML",
 ) -> None:
-    """Сообщение об ошибке + тот же запрос, что был до ввода (одним сообщением)."""
+    """Сообщение об ошибке + тот же запрос (премиум-эмодзи через pack_html)."""
     header = note if note is not None else FORMAT_ERROR
-    text = f"{header}\n\n{prompt}"
-    await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    text = pack_html(f"{header}\n\n{prompt}")
+    kwargs: dict = {"parse_mode": parse_mode or "HTML"}
+    if reply_markup is not None:
+        kwargs["reply_markup"] = reply_markup
+    await answer_with_active_ui(message, text, **kwargs)

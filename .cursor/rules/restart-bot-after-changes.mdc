@@ -1,0 +1,37 @@
+---
+description: Always restart the Telegram bot after code changes
+alwaysApply: true
+---
+
+# Restart bot after changes
+
+StatusPro runs **only via Docker Compose + PostgreSQL**. After any change that
+affects bot behavior (Python handlers, config, keyboards, emoji, etc.):
+
+1. Stop any accidental local `main.py` (must not poll the same token):
+
+```bash
+ROOT="/Users/tisenkopavel/Documents/IT/programs/tg_bots/TWT_Bot"
+for pid in $(pgrep -f 'main\.py' || true); do
+  cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
+  if [ "$cwd" = "$ROOT" ]; then kill -TERM "$pid" 2>/dev/null || true; fi
+done
+```
+
+2. Rebuild/restart the bot container from the project root with **full permissions**:
+
+```bash
+cd "$ROOT"
+docker compose up -d --build bot
+```
+
+3. Confirm:
+
+```bash
+docker compose logs --tail=40 bot
+```
+
+Logs must show `База данных готова (PostgreSQL)`, `Start polling` / `Run polling`,
+and **no** `TelegramConflictError`.
+
+Do this in the same turn as the code change — do not wait for the user to ask.

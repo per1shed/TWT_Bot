@@ -5,6 +5,7 @@ from datetime import datetime
 
 from aiogram import Router, types
 from aiogram.types import PollAnswer, InlineKeyboardMarkup, InlineKeyboardButton
+from premium_emoji import btn
 from sqlalchemy.orm import Session
 
 from config import ADMIN_IDS
@@ -108,12 +109,12 @@ async def broadcastcampaign_log(callback: types.CallbackQuery):
     nav_row = []
     if page > 0:
         nav_row.append(
-            InlineKeyboardButton(text="◀️ Пред.", callback_data=f"admin_broadcast_log_{page - 1}")
+            btn(text="◀️ Пред.", callback_data=f"admin_broadcast_log_{page - 1}")
         )
-    nav_row.append(InlineKeyboardButton(text=f"{page + 1}/{pages}", callback_data="ignore"))
+    nav_row.append(btn(f"{page + 1}/{pages}", icon="📄", callback_data="ignore"))
     if page < pages - 1:
         nav_row.append(
-            InlineKeyboardButton(text="След. ▶️", callback_data=f"admin_broadcast_log_{page + 1}")
+            btn("След.", icon="➡️", callback_data=f"admin_broadcast_log_{page + 1}")
         )
 
     kb_rows = []
@@ -122,14 +123,14 @@ async def broadcastcampaign_log(callback: types.CallbackQuery):
         if c.kind == "poll":
             label = f"📊 #{c.id} опрос"
         kb_rows.append(
-            [InlineKeyboardButton(text=label, callback_data=f"admin_broadcast_detail_{c.id}")]
+            [btn(label, icon="📢", callback_data=f"admin_broadcast_detail_{c.id}")]
         )
     if nav_row:
         kb_rows.append(nav_row)
     kb_rows.append(
         [
-            InlineKeyboardButton(text="◀️ К статистике", callback_data="admin_stats"),
-            InlineKeyboardButton(text="👑 Админ-меню", callback_data="admin_menu"),
+            btn(text="◀️ К статистике", callback_data="admin_stats"),
+            btn(text="👑 Админ-меню", callback_data="admin_menu"),
         ]
     )
 
@@ -263,8 +264,8 @@ async def broadcastcampaign_detail(callback: types.CallbackQuery):
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="📋 Журнал", callback_data="admin_broadcast_log_0")],
-                [InlineKeyboardButton(text="👑 Админ-меню", callback_data="admin_menu")],
+                [btn(text="📋 Журнал", callback_data="admin_broadcast_log_0")],
+                [btn(text="👑 Админ-меню", callback_data="admin_menu")],
             ]
         ),
     )

@@ -8,8 +8,6 @@ __pycache__
 .env
 .env.*
 bot.log
-webapp/frontend/node_modules
-webapp/frontend/build
 uploads
 *.md
 !DEPLOY.md

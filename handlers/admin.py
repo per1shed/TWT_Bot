@@ -13,6 +13,7 @@ from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from premium_emoji import btn, pack_html
 from aiogram.exceptions import TelegramBadRequest
 from sqlalchemy import func
 
@@ -21,28 +22,23 @@ from models import (
     User,
     Subject,
     Task,
-    Team,
-    TeamTask,
-    File,
     BroadcastCampaign,
     BroadcastPollInstance,
     PollVote,
     BroadcastPinSettings,
     BroadcastPinLog,
-    user_team_association,
 )
 from config import ADMIN_IDS
 from system_info import build_admin_system_info_html
 import logging
 from bot import bot
-from main_menu_tracking import clear_main_menu_message_id
+from main_menu_tracking import track_edited_ui_message
 from msk_time import MSK, format_datetime_msk, poll_question_with_msk_note
 
 router = Router()
 logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LOG_PATH = os.path.join(_PROJECT_ROOT, "bot.log")
 _WEEKDAY_RU = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 
@@ -60,15 +56,9 @@ def _git_revision_short() -> str:
 
 
 def _active_user_internal_ids(session, since: datetime) -> set:
-    """Оценка активных пользователей: файлы, работы, командные работы, голоса в опросах."""
+    """Оценка активных пользователей: работы и голоса в опросах."""
     ids: set[int] = set()
-    for (uid,) in session.query(File.uploaded_by).filter(File.uploaded_at >= since).distinct():
-        if uid is not None:
-            ids.add(uid)
     for (uid,) in session.query(Task.user_id).filter(Task.created_at >= since).distinct():
-        if uid is not None:
-            ids.add(uid)
-    for (uid,) in session.query(TeamTask.created_by).filter(TeamTask.created_at >= since).distinct():
         if uid is not None:
             ids.add(uid)
     tgs = [
@@ -105,7 +95,7 @@ def _split_long_stats_message(text: str, max_chunk: int = 3900) -> list[str]:
 
 
 def _build_extended_stats_html(session) -> str:
-    """Расширенная статистика: срез по данным БД, честные оценки там, где нет отдельных логов."""
+    """Расширенная статистика: срез по данным БД."""
     now = datetime.utcnow()
     d1 = now - timedelta(days=1)
     d7 = now - timedelta(days=7)
@@ -114,7 +104,6 @@ def _build_extended_stats_html(session) -> str:
 
     lines: list[str] = []
 
-    # --- Общие запросы (используются в нескольких блоках) ---
     nu7 = session.query(User).filter(User.created_at >= d7).count()
     nu30 = session.query(User).filter(User.created_at >= d30).count()
     dau = len(_active_user_internal_ids(session, d1))
@@ -126,7 +115,6 @@ def _build_extended_stats_html(session) -> str:
     unblocked = total_users - blocked
 
     task_max = dict(session.query(Task.user_id, func.max(Task.created_at)).group_by(Task.user_id).all())
-    file_max = dict(session.query(File.uploaded_by, func.max(File.uploaded_at)).group_by(File.uploaded_by).all())
     vote_max_tg = dict(
         session.query(PollVote.voter_telegram_id, func.max(PollVote.updated_at))
         .group_by(PollVote.voter_telegram_id)
@@ -138,8 +126,6 @@ def _build_extended_stats_html(session) -> str:
         parts = []
         if u.id in task_max and task_max[u.id]:
             parts.append(task_max[u.id])
-        if u.id in file_max and file_max[u.id]:
-            parts.append(file_max[u.id])
         if u.telegram_id in vote_max_tg and vote_max_tg[u.telegram_id]:
             parts.append(vote_max_tg[u.telegram_id])
         last_act = max(parts) if parts else None
@@ -149,10 +135,6 @@ def _build_extended_stats_html(session) -> str:
     hours = Counter()
     wdays = Counter()
     for (dt,) in session.query(Task.created_at).filter(Task.created_at >= d90).all():
-        if dt:
-            hours[dt.hour] += 1
-            wdays[dt.weekday()] += 1
-    for (dt,) in session.query(File.uploaded_at).filter(File.uploaded_at >= d90).all():
         if dt:
             hours[dt.hour] += 1
             wdays[dt.weekday()] += 1
@@ -170,46 +152,18 @@ def _build_extended_stats_html(session) -> str:
 
     tc = dict(session.query(Task.status, func.count(Task.id)).group_by(Task.status).all())
     ttot = sum(tc.values()) or 1
-    ttc = dict(session.query(TeamTask.status, func.count(TeamTask.id)).group_by(TeamTask.status).all())
-    ttot2 = sum(ttc.values()) or 1
-
-    bytes_sum = session.query(func.coalesce(func.sum(func.coalesce(File.file_size, 0)), 0)).scalar()
-    if bytes_sum is None:
-        bytes_sum = 0
-
-    mem_subq = (
-        session.query(
-            user_team_association.c.team_id,
-            func.count(user_team_association.c.user_id).label("mc"),
-        )
-        .group_by(user_team_association.c.team_id)
-        .subquery()
-    )
-    avg_sz = session.query(func.avg(mem_subq.c.mc)).scalar()
-    avg_sz_f = float(avg_sz) if avg_sz is not None else 0.0
-    open_tt = session.query(TeamTask).filter(TeamTask.status.in_(("not_done", "not_submitted"))).count()
 
     n_subjects = session.query(Subject).count()
     n_tasks = session.query(Task).count()
-    n_team_tasks_total = session.query(TeamTask).count()
-    n_files_total = session.query(File).count()
-    n_teams_total = session.query(Team).count()
     n_broadcasts_total = session.query(BroadcastCampaign).count()
 
-    webapp_ever = session.query(User).filter(User.webapp_last_seen_at.isnot(None)).count()
-    webapp_7d = session.query(User).filter(User.webapp_last_seen_at >= d7).count()
-    webapp_30d = session.query(User).filter(User.webapp_last_seen_at >= d30).count()
-    never_web = session.query(User).filter(User.webapp_last_seen_at.is_(None)).count()
-
-    # ----- Отчёт: понятные названия, блоки по разделам -----
     lines.append("📑 <b>Расширенная статистика</b>")
     lines.append(
         "📍 <b>Где смотреть:</b> команда <code>/admin</code> → кнопка «📊 Статистика» → "
         "«📑 Расширенная статистика»."
     )
     lines.append(
-        "<i>Источник данных — база SQLite бота. Это не встроенная аналитика Telegram "
-        "и не счётчики сайта извне.</i>"
+        "<i>Источник данных — база PostgreSQL бота. Это не встроенная аналитика Telegram.</i>"
     )
 
     lines.append("")
@@ -232,23 +186,13 @@ def _build_extended_stats_html(session) -> str:
     lines.append(f"• За последние 7 дней: <b>{wau}</b> человек")
     lines.append(f"• За последние 30 дней: <b>{mau}</b> человек")
     lines.append(
-        f"• Среди тех, кто не блокировал бота, без таких действий уже больше 30 дней: <b>{inactive}</b> человек"
+        f"• Среди тех, кто не блокировал бота, без действий уже больше 30 дней: <b>{inactive}</b> человек"
     )
-
-    lines.append("")
-    lines.append("🌐 <b>Веб (сайт / приложение)</b>")
-    lines.append(f"• Хотя бы раз обращались к веб-API: <b>{webapp_ever}</b> человек")
-    lines.append(f"• Активность за последние 7 дней: <b>{webapp_7d}</b> человек")
-    lines.append(f"• Активность за последние 30 дней: <b>{webapp_30d}</b> человек")
-    lines.append(f"• Веб-API по нашим данным не использовали: <b>{never_web}</b> человек")
 
     lines.append("")
     lines.append("📚 <b>Сколько всего данных в системе</b>")
     lines.append(f"• Предметов: <b>{n_subjects}</b>")
-    lines.append(f"• Индивидуальных заданий: <b>{n_tasks}</b>")
-    lines.append(f"• Командных заданий: <b>{n_team_tasks_total}</b>")
-    lines.append(f"• Загруженных файлов (записей): <b>{n_files_total}</b>")
-    lines.append(f"• Бригад: <b>{n_teams_total}</b>")
+    lines.append(f"• Работы: <b>{n_tasks}</b>")
     lines.append(f"• Рассылок (кампаний): <b>{n_broadcasts_total}</b>")
 
     camps = session.query(BroadcastCampaign).order_by(BroadcastCampaign.created_at.desc()).limit(8).all()
@@ -268,7 +212,7 @@ def _build_extended_stats_html(session) -> str:
         lines.append("• Кампаний пока нет.")
 
     lines.append("")
-    lines.append("📝 <b>Индивидуальные задания — по статусам</b>")
+    lines.append("📝 <b>Работы — по статусам</b>")
     for st, label in (
         ("not_done", "Не выполнено"),
         ("not_submitted", "Не сдано"),
@@ -278,44 +222,19 @@ def _build_extended_stats_html(session) -> str:
         lines.append(f"• {label}: <b>{n}</b> ({round(100 * n / ttot, 1)}%)")
 
     lines.append("")
-    lines.append("🤝 <b>Командные задания — по статусам</b>")
-    for st, label in (
-        ("not_done", "Не выполнено"),
-        ("not_submitted", "Не сдано"),
-        ("submitted", "Сдано"),
-    ):
-        n = ttc.get(st, 0)
-        lines.append(f"• {label}: <b>{n}</b> ({round(100 * n / ttot2, 1)}%)")
-
-    lines.append("")
-    lines.append("📎 <b>Файлы</b>")
-    lines.append(
-        f"• Суммарный размер всех файлов (сумма полей размера по всем записям): "
-        f"<b>{bytes_sum / (1024 * 1024):.2f}</b> МБ"
-    )
-
-    lines.append("")
-    lines.append("🛡️ <b>Бригады</b>")
-    lines.append(f"• В среднем человек в одной бригаде: <b>{avg_sz_f:.1f}</b>")
-    lines.append(
-        f"• Командных заданий в работе (статусы «не выполнено» или «не сдано»): <b>{open_tt}</b>"
-    )
-
-    lines.append("")
-    lines.append("📈 <b>Когда чаще всего создают задания и грузят файлы</b>")
-    lines.append("<i>Учитываются только последние 90 дней, индивидуальные задания и файлы.</i>")
+    lines.append("📈 <b>Когда чаще всего создают работы</b>")
+    lines.append("<i>Учитываются только последние 90 дней.</i>")
     lines.append(f"• Три самых активных часа суток: {h_s}")
     lines.append(f"• Три самых активных дня недели: {d_s}")
 
     lines.append("")
     lines.append("🔢 <b>Снимок таблиц (число строк)</b>")
     lines.append(f"• Пользователи: <b>{total_users}</b>")
-    lines.append(f"• Индивидуальные задания: <b>{n_tasks}</b>")
-    lines.append(f"• Командные задания: <b>{n_team_tasks_total}</b>")
-    lines.append(f"• Файлы: <b>{n_files_total}</b>")
+    lines.append(f"• Работы: <b>{n_tasks}</b>")
     lines.append(f"• Рассылки: <b>{n_broadcasts_total}</b>")
 
     return "\n".join(lines)
+
 
 
 def _clamp_db_text(value: Optional[str], max_len: int) -> Optional[str]:
@@ -348,8 +267,8 @@ class AdminUserLookupStates(StatesGroup):
 
 def _nav_back_and_home_row() -> List[InlineKeyboardButton]:
     return [
-        InlineKeyboardButton(text="◀️ Назад", callback_data="admin_users"),
-        InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+        btn(text="◀️ Назад", callback_data="admin_users"),
+        btn(text="🔙 К предметам", callback_data="my_subjects"),
     ]
 
 
@@ -362,7 +281,7 @@ def get_admin_user_lookup_result_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             _nav_back_and_home_row(),
-            [InlineKeyboardButton(text="🔍 Другой поиск", callback_data="admin_user_lookup_start")],
+            [btn(text="🔎 Другой поиск", callback_data="admin_user_lookup_start")],
         ]
     )
 
@@ -376,10 +295,7 @@ def _normalize_user_lookup_query(text: str) -> str:
 
 def _format_admin_user_found_card(session, user: User) -> str:
     tasks_n = session.query(Task).filter_by(user_id=user.id).count()
-    team_tasks_n = session.query(TeamTask).filter_by(created_by=user.id).count()
-    files_n = session.query(File).filter_by(uploaded_by=user.id).count()
     subjects_n = len(user.subjects)
-    teams_n = len(user.teams)
     votes_n = session.query(PollVote).filter_by(voter_telegram_id=user.telegram_id).count()
     status = "🔴 заблокирован в боте" if user.is_blocked else "🟢 не заблокирован"
     uname_line = f"@{html.escape(user.username)}" if user.username else "в профиле не указан"
@@ -401,11 +317,8 @@ def _format_admin_user_found_card(session, user: User) -> str:
         [
             "",
             "📊 <b>Краткая статистика</b>",
-            f"· индивидуальных работ: {tasks_n}",
-            f"· создано командных работ: {team_tasks_n}",
-            f"· бригад (участие): {teams_n}",
+            f"· работ: {tasks_n}",
             f"· предметов: {subjects_n}",
-            f"· загружено файлов: {files_n}",
             f"· голосов в рассылочных опросах: {votes_n}",
         ]
     )
@@ -613,7 +526,7 @@ async def _mass_pin_push_to_users_background(
     body = "\n".join(lines)
     summary_kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+            [btn(text="🔙 К предметам", callback_data="my_subjects")],
         ]
     )
     try:
@@ -722,10 +635,10 @@ def _broadcast_pin_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="📌 Закрепить", callback_data="admin_broadcast_pin_setup"),
-                InlineKeyboardButton(text="📍 Открепить", callback_data="admin_broadcast_pin_unpin"),
+                btn(text="📌 Закрепить", callback_data="admin_broadcast_pin_setup"),
+                btn(text="📍 Открепить", callback_data="admin_broadcast_pin_unpin"),
             ],
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")],
+            [btn(text="◀️ Назад", callback_data="admin_broadcast")],
         ]
     )
 
@@ -734,12 +647,12 @@ def _broadcast_pin_duration_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="1 ч", callback_data="admin_broadcast_pin_dur_3600"),
-                InlineKeyboardButton(text="6 ч", callback_data="admin_broadcast_pin_dur_21600"),
-                InlineKeyboardButton(text="24 ч", callback_data="admin_broadcast_pin_dur_86400"),
+                btn("1 ч", icon="⏰", callback_data="admin_broadcast_pin_dur_3600"),
+                btn("6 ч", icon="🕒", callback_data="admin_broadcast_pin_dur_21600"),
+                btn("24 ч", icon="🕓", callback_data="admin_broadcast_pin_dur_86400"),
             ],
-            [InlineKeyboardButton(text="♾ Бессрочно", callback_data="admin_broadcast_pin_dur_0")],
-            [InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
+            [btn(text="♾ Бессрочно", callback_data="admin_broadcast_pin_dur_0")],
+            [btn(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
         ]
     )
 
@@ -834,14 +747,12 @@ def _campaign_content_summary(msg: types.Message) -> str:
 
 def get_admin_main_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📊 Статистика", callback_data="admin_stats")],
-        [
-            InlineKeyboardButton(text="📈 Рассылки и опросы", callback_data="admin_broadcast_log_0"),
-        ],
-        [InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users")],
-        [InlineKeyboardButton(text="💻 Системная информация", callback_data="admin_system")],
-        [InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast")],
-        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+        [btn(text="📊 Статистика", callback_data="admin_stats")],
+        [btn(text="👥 Пользователи", callback_data="admin_users")],
+        [btn(text="📢 Рассылка", callback_data="admin_broadcast")],
+        [btn(text="📋 Журнал", callback_data="admin_broadcast_log_0")],
+        [btn(text="🖥 Система", callback_data="admin_system")],
+        [btn(text="🔙 К предметам", callback_data="my_subjects")],
     ])
 
 
@@ -850,19 +761,19 @@ def get_simple_users_keyboard(page: int = 0, total_pages: int = 1):
     buttons = []
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_users_page_{page-1}"))
-    nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
+        nav_buttons.append(btn("Пред.", icon="◀️", callback_data=f"admin_users_page_{page-1}"))
+    nav_buttons.append(btn(f"{page+1}/{total_pages}", icon="📄", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_users_page_{page+1}"))
+        nav_buttons.append(btn("След.", icon="➡️", callback_data=f"admin_users_page_{page+1}"))
     if nav_buttons:
         buttons.append(nav_buttons)
     buttons.append(
-        [InlineKeyboardButton(text="🔍 Найти по нику / ID", callback_data="admin_user_lookup_start")]
+        [btn(text="🔎 Найти", callback_data="admin_user_lookup_start")]
     )
     buttons.append(
         [
-            InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
-            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+            btn(text="◀️ Назад", callback_data="admin_menu"),
+            btn(text="🔙 К предметам", callback_data="my_subjects"),
         ]
     )
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -875,28 +786,25 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
     for user in users:
         display = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
         mark = "❌" if user.is_blocked else "🟢"
-        buttons.append([InlineKeyboardButton(
-            text=f"{mark} {display}",
-            callback_data=f"user_actions_{user.telegram_id}"
-        )])
+        buttons.append([btn(display, icon=mark, callback_data=f"user_actions_{user.telegram_id}")])
     
     # Пагинация
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_users_page_{page-1}"))
-    nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
+        nav_buttons.append(btn("Пред.", icon="◀️", callback_data=f"admin_users_page_{page-1}"))
+    nav_buttons.append(btn(f"{page+1}/{total_pages}", icon="📄", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_users_page_{page+1}"))
+        nav_buttons.append(btn("След.", icon="➡️", callback_data=f"admin_users_page_{page+1}"))
     if nav_buttons:
         buttons.append(nav_buttons)
 
     buttons.append(
-        [InlineKeyboardButton(text="🔍 Найти по нику / ID", callback_data="admin_user_lookup_start")]
+        [btn(text="🔎 Найти", callback_data="admin_user_lookup_start")]
     )
     buttons.append(
         [
-            InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
-            InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+            btn(text="◀️ Назад", callback_data="admin_menu"),
+            btn(text="🔙 К предметам", callback_data="my_subjects"),
         ]
     )
 
@@ -905,11 +813,17 @@ def get_admin_users_keyboard(users, page: int = 0, total_pages: int = 1):
 
 # ==================== ОСНОВНЫЕ ОБРАБОТЧИКИ ====================
 
+ADMIN_HOME_TEXT = (
+    "👑 <b>Админка</b>\n\n"
+    "Выберите раздел:"
+)
+
+
 @router.message(Command("admin"))
 async def admin_command(message: types.Message, state: FSMContext):
-    """Команда /admin - вход в админ-панель"""
+    """Команда /admin."""
     if not is_admin(message.from_user.id):
-        await message.answer("У вас нет доступа к админ-панели.")
+        await message.answer("Нет доступа.")
         return
 
     st = await state.get_state()
@@ -917,15 +831,15 @@ async def admin_command(message: types.Message, state: FSMContext):
         await state.clear()
 
     await message.answer(
-        "👑 <b>Админ-панель</b>",
+        pack_html(ADMIN_HOME_TEXT),
         parse_mode="HTML",
-        reply_markup=get_admin_main_keyboard()
+        reply_markup=get_admin_main_keyboard(),
     )
 
 
 @router.callback_query(lambda c: c.data == "admin_menu")
 async def admin_menu(callback: types.CallbackQuery, state: FSMContext):
-    """Возврат в главное меню админа"""
+    """Главное меню админа."""
     if not is_admin(callback.from_user.id):
         await callback.answer("Нет доступа", show_alert=True)
         return
@@ -934,11 +848,15 @@ async def admin_menu(callback: types.CallbackQuery, state: FSMContext):
     if st and "AdminUserLookupStates" in st:
         await state.clear()
 
-    clear_main_menu_message_id(callback.from_user.id)
     await callback.message.edit_text(
-        "👑 <b>Админ-панель</b>",
+        pack_html(ADMIN_HOME_TEXT),
         parse_mode="HTML",
-        reply_markup=get_admin_main_keyboard()
+        reply_markup=get_admin_main_keyboard(),
+    )
+    await track_edited_ui_message(
+        callback.from_user.id,
+        callback.message.chat.id,
+        callback.message.message_id,
     )
     await callback.answer()
 
@@ -955,6 +873,7 @@ async def admin_users(callback: types.CallbackQuery, state: FSMContext):
         await state.clear()
 
     await show_users_page(callback.message, 0)
+    await callback.answer()
 
 
 async def show_users_page(message: types.Message, page: int):
@@ -1002,9 +921,8 @@ async def admin_user_lookup_start(callback: types.CallbackQuery, state: FSMConte
 
     await state.set_state(AdminUserLookupStates.waiting_for_username)
     await callback.message.edit_text(
-        "🔍 <b>Поиск пользователя</b>\n\n"
-        "Отправьте <b>username</b> (с @ или без) или числовой <b>Telegram ID</b>.\n\n"
-        "Если пользователь есть в боте — пришлю ссылку на профиль и краткую статистику.",
+        "🔍 <b>Поиск</b>\n\n"
+        "Отправьте @username или Telegram ID.",
         parse_mode="HTML",
         reply_markup=get_admin_user_lookup_prompt_keyboard(),
     )
@@ -1090,16 +1008,16 @@ async def user_actions_menu(callback: types.CallbackQuery):
     
     # Кнопка действия
     if user.is_blocked:
-        action_button = InlineKeyboardButton(text="🟢 Разблокировать", callback_data=f"unblock_user_{user_id}")
+        action_button = btn(text="🟢 Разблокировать", callback_data=f"unblock_user_{user_id}")
     else:
-        action_button = InlineKeyboardButton(text="🔴 Заблокировать", callback_data=f"block_user_{user_id}")
+        action_button = btn(text="🔴 Заблокировать", callback_data=f"block_user_{user_id}")
     
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
             [action_button],
             [
-                InlineKeyboardButton(text="◀️ Назад к списку", callback_data="admin_users"),
-                InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main"),
+                btn(text="◀️ Назад к списку", callback_data="admin_users"),
+                btn(text="🔙 К предметам", callback_data="my_subjects"),
             ],
         ]
     )
@@ -1109,7 +1027,7 @@ async def user_actions_menu(callback: types.CallbackQuery):
         f"Статус: {status_text}\n"
         f"ID: {user.telegram_id}\n"
         f"Работ: {len(user.tasks)}\n"
-        f"Бригад: {len(user.teams)}\n\n"
+        f"Предметов: {len(user.subjects)}\n\n"
         "Действие:",
         reply_markup=keyboard
     )
@@ -1137,6 +1055,8 @@ async def block_user(callback: types.CallbackQuery):
             await bot.send_message(user_id, "Ваш аккаунт заблокирован администратором.")
         except Exception:
             pass
+    else:
+        await callback.answer("Пользователь не найден", show_alert=True)
     session.close()
     
     # Возвращаемся к списку пользователей
@@ -1163,6 +1083,8 @@ async def unblock_user(callback: types.CallbackQuery):
             await bot.send_message(user_id, "Ваш аккаунт разблокирован.")
         except Exception:
             pass
+    else:
+        await callback.answer("Пользователь не найден", show_alert=True)
     session.close()
     
     # Возвращаемся к списку пользователей
@@ -1183,43 +1105,29 @@ async def admin_stats(callback: types.CallbackQuery):
     blocked_users = session.query(User).filter_by(is_blocked=True).count()
     total_subjects = session.query(Subject).count()
     total_tasks = session.query(Task).count()
-    total_team_tasks = session.query(TeamTask).count()
-    total_teams = session.query(Team).count()
-    total_files = session.query(File).count()
     total_broadcasts = session.query(BroadcastCampaign).count()
     poll_campaigns = session.query(BroadcastCampaign).filter_by(kind="poll").count()
     total_poll_votes = session.query(PollVote).count()
     session.close()
     
-    text = "📊 <b>Статистика бота</b>\n\n"
-    text += "👥 <b>Пользователи</b>\n"
-    text += f"Всего: {total_users}\n"
-    text += f"🟢 активных: {total_users - blocked_users}\n"
-    text += f"🔴 заблокировано: {blocked_users}\n\n"
-    text += "📚 <b>Учёба</b>\n"
-    text += f"Предметов: {total_subjects}\n"
-    text += f"Индивидуальных работ: {total_tasks}\n"
-    text += f"Командных работ: {total_team_tasks}\n"
-    text += f"Бригад: {total_teams}\n"
-    text += f"Загружено файлов: {total_files}\n\n"
-    text += "📣 <b>Рассылки и голоса</b>\n"
-    text += f"Рассылок всего: {total_broadcasts} (опросов: {poll_campaigns})\n"
-    text += f"Учтённых голосов в опросах: {total_poll_votes}\n"
-    text += "\n<i>Журнал и детали — «📈 Рассылки и опросы» в админ-меню.</i>"
-    text += "\n<i>Активность в Telegram-боте, веб-приложение и остальной срез — «📑 Расширенная статистика» ниже.</i>"
+    text = pack_html(
+        "📊 <b>Статистика</b>\n\n"
+        f"👥 Пользователи: <b>{total_users}</b>"
+        f" (блок: {blocked_users})\n"
+        f"📚 Предметы: <b>{total_subjects}</b>\n"
+        f"📝 Работы: <b>{total_tasks}</b>\n"
+        f"📢 Рассылки: <b>{total_broadcasts}</b>"
+        f" (опросы: {poll_campaigns}, голоса: {total_poll_votes})"
+    )
     
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📈 Журнал рассылок", callback_data="admin_broadcast_log_0"),
-            ],
-            [
-                InlineKeyboardButton(text="📑 Расширенная статистика", callback_data="admin_stats_extended"),
-            ],
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
-        ])
+            [btn(text="📋 Журнал", callback_data="admin_broadcast_log_0")],
+            [btn(text="📑 Подробнее", callback_data="admin_stats_extended")],
+            [btn(text="◀️ Назад", callback_data="admin_menu")],
+        ]),
     )
     await callback.answer()
 
@@ -1239,27 +1147,27 @@ async def admin_stats_extended(callback: types.CallbackQuery):
 
     chunks = _split_long_stats_message(full)
     await callback.message.edit_text(
-        chunks[0],
+        pack_html(chunks[0]),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="📊 Краткая статистика", callback_data="admin_stats")],
-                [InlineKeyboardButton(text="◀️ Админ-меню", callback_data="admin_menu")],
+                [btn(text="📊 Кратко", callback_data="admin_stats")],
+                [btn(text="◀️ Назад", callback_data="admin_menu")],
             ]
         ),
     )
     for extra in chunks[1:]:
-        await callback.message.answer(extra, parse_mode="HTML")
+        await callback.message.answer(pack_html(extra), parse_mode="HTML")
     await callback.answer()
 
 
 @router.callback_query(lambda c: c.data == "admin_system")
 async def admin_system(callback: types.CallbackQuery):
-    """Системная информация"""
+    """Короткий статус системы."""
     if not is_admin(callback.from_user.id):
         await callback.answer("Нет доступа", show_alert=True)
         return
-    
+
     session = SessionLocal()
     try:
         text = build_admin_system_info_html(session, start_time)
@@ -1267,11 +1175,12 @@ async def admin_system(callback: types.CallbackQuery):
         session.close()
 
     await callback.message.edit_text(
-        text,
+        pack_html(text),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
-        ])
+            [btn(text="🔄 Обновить", callback_data="admin_system")],
+            [btn(text="◀️ Назад", callback_data="admin_menu")],
+        ]),
     )
     await callback.answer()
 
@@ -1286,17 +1195,16 @@ async def admin_broadcast(callback: types.CallbackQuery, state: FSMContext):
     await state.update_data(broadcast_kind=None, target_user_id=None)
 
     await callback.message.edit_text(
-        "📢 <b>Рассылка</b>\n\n"
-        "Выберите тип:\n"
-        "• <b>Обычная</b> — текст, медиа, пересылка и т.д.\n"
-        "• <b>Опрос</b> — только опрос (Poll).\n\n"
-        "<i>Закрепление: «📌 Закрепление» → текст → срок; сразу у всех пользователей.</i>\n\n",
+        pack_html(
+            "📢 <b>Рассылка</b>\n\n"
+            "Что отправить?"
+        ),
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📨 Обычная рассылка", callback_data="admin_broadcast_kind_regular")],
-            [InlineKeyboardButton(text="📊 Рассылка опроса", callback_data="admin_broadcast_kind_poll")],
-            [InlineKeyboardButton(text="📌 Закрепление", callback_data="admin_broadcast_pin_block")],
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")],
+            [btn(text="📨 Сообщение", callback_data="admin_broadcast_kind_regular")],
+            [btn(text="📊 Опрос", callback_data="admin_broadcast_kind_poll")],
+            [btn(text="📌 Закрепление", callback_data="admin_broadcast_pin_block")],
+            [btn(text="◀️ Назад", callback_data="admin_menu")],
         ]),
     )
     await callback.answer()
@@ -1343,7 +1251,7 @@ async def admin_broadcast_pin_setup(callback: types.CallbackQuery, state: FSMCon
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
+                [btn(text="◀️ Отмена", callback_data="admin_broadcast_pin_setup_cancel")],
             ]
         ),
     )
@@ -1414,7 +1322,7 @@ async def admin_broadcast_pin_dur(callback: types.CallbackQuery, state: FSMConte
     adm_thread = getattr(callback.message, "message_thread_id", None)
     preview_kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")],
+            [btn(text="🔙 К предметам", callback_data="my_subjects")],
         ]
     )
 
@@ -1464,66 +1372,54 @@ def get_select_user_keyboard(page: int = 0, total_pages: int = 1):
     for user in users:
         username = f"@{user.username}" if user.username else f"ID:{user.telegram_id}"
         mark = "🔴" if user.is_blocked else "🟢"
-        buttons.append([InlineKeyboardButton(text=f"{mark} {username}", callback_data=f"admin_broadcast_select_user_{user.telegram_id}")])
+        buttons.append([btn(username, icon=mark, callback_data=f"admin_broadcast_select_user_{user.telegram_id}")])
     
     session.close()
     
     # Пагинация
     nav_buttons = []
     if page > 0:
-        nav_buttons.append(InlineKeyboardButton(text="Пред.", callback_data=f"admin_select_user_page_{page-1}"))
-    nav_buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="ignore"))
+        nav_buttons.append(btn("Пред.", icon="◀️", callback_data=f"admin_select_user_page_{page-1}"))
+    nav_buttons.append(btn(f"{page+1}/{total_pages}", icon="📄", callback_data="ignore"))
     if page < total_pages - 1:
-        nav_buttons.append(InlineKeyboardButton(text="След.", callback_data=f"admin_select_user_page_{page+1}"))
+        nav_buttons.append(btn("След.", icon="➡️", callback_data=f"admin_select_user_page_{page+1}"))
     
     if nav_buttons:
         buttons.append(nav_buttons)
     
-    buttons.append([InlineKeyboardButton(text="✏️ Ввести ID вручную", callback_data="admin_broadcast_manual_id")])
-    buttons.append([InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")])
-    buttons.append([InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")])
+    buttons.append([btn(text="✏️ Ввести ID вручную", callback_data="admin_broadcast_manual_id")])
+    buttons.append([btn(text="◀️ Назад", callback_data="admin_broadcast")])
+    buttons.append([btn(text="🔙 К предметам", callback_data="my_subjects")])
     
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def get_cancel_keyboard():
-    """Отмена рассылки на шаге контента или ввода ID."""
+    """Отмена рассылки."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="❌ Отменить рассылку", callback_data="admin_broadcast_cancel")]
+        [btn(text="❌ Отмена", callback_data="admin_broadcast_cancel")]
     ])
 
 
 def _broadcast_recipients_keyboard() -> InlineKeyboardMarkup:
-    """Кому слать после выбора типа рассылки."""
+    """Кому слать."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📨 Всем пользователям", callback_data="admin_broadcast_all")],
-        [InlineKeyboardButton(text="👤 Конкретному пользователю", callback_data="admin_broadcast_select_user")],
-        [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")],
+        [btn(text="📨 Всем", callback_data="admin_broadcast_all")],
+        [btn(text="👤 Одному", callback_data="admin_broadcast_select_user")],
+        [btn(text="◀️ Назад", callback_data="admin_broadcast")],
     ])
 
 
 def _broadcast_send_prompt_html(broadcast_kind: Optional[str]) -> str:
-    """Текст шага «отправьте контент» в зависимости от типа рассылки."""
-    pin_ref = (
-        "<i>Закреп настраивается в «📌 Закрепление» и сразу рассылается пользователям бота.</i>\n\n"
-    )
+    """Текст шага «отправьте контент»."""
     if broadcast_kind == "poll":
         return (
-            "📊 Отправьте <b>опрос</b> (Poll): в поле ввода Telegram нажмите «Опрос» / Poll.\n\n"
-            "<i>У каждого получателя будет свой экземпляр опроса.</i>\n\n"
-            f"{pin_ref}"
-            "<i>Отмена — «❌ Отменить рассылку».</i>"
+            "📊 Отправьте <b>опрос</b> из поля ввода Telegram (кнопка «Опрос»).\n\n"
+            "Отмена — кнопка ниже."
         )
     return (
-        "📝 Отправьте контент рассылки:\n"
-        "• текст;\n"
-        "• фото или видео с подписью;\n"
-        "• голосовое сообщение, видеокружок, файл, стикер;\n"
-        "• пересланное сообщение.\n\n"
-        "<i>Альбом из нескольких медиа здесь не поддерживается — отправляйте по одному сообщению.</i>\n\n"
-        f"{pin_ref}"
-        "<i>Отмена — «❌ Отменить рассылку».</i>\n\n"
-        "<i>Опрос сюда не отправляйте — для этого есть «Рассылка опроса».</i>"
+        "📝 Отправьте одно сообщение: текст, фото, видео, файл или пересылку.\n\n"
+        "Отмена — кнопка ниже."
     )
 
 
@@ -1535,7 +1431,7 @@ async def broadcast_kind_regular(callback: types.CallbackQuery, state: FSMContex
         return
     await state.update_data(broadcast_kind="regular")
     await callback.message.edit_text(
-        "📨 <b>Обычная рассылка</b>\n\nКому отправить?",
+        "📨 <b>Сообщение</b>\n\nКому отправить?",
         parse_mode="HTML",
         reply_markup=_broadcast_recipients_keyboard(),
     )
@@ -1575,7 +1471,7 @@ async def broadcast_select_user_start(callback: types.CallbackQuery):
         await callback.message.edit_text(
             "👥 Нет зарегистрированных пользователей.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_broadcast")]
+                [btn(text="◀️ Назад", callback_data="admin_broadcast")]
             ])
         )
         await callback.answer()
@@ -1685,7 +1581,7 @@ async def broadcast_user_get_id(message: types.Message, state: FSMContext):
             await message.answer(
                 f"Пользователь с ID {user_id} не найден.",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="◀️ К выбору пользователя", callback_data="admin_broadcast_select_user")]
+                    [btn(text="◀️ К выбору пользователя", callback_data="admin_broadcast_select_user")]
                 ])
             )
             return
@@ -1817,7 +1713,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
 
     # Клавиатура с главным меню для всех получателей
     user_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🏠 Главное меню", callback_data="back_to_main")]
+        [btn(text="🔙 К предметам", callback_data="my_subjects")]
     ])
 
     if target_user_id:
@@ -1831,7 +1727,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
             await message.answer(
                 f"⚠️ Ошибка при отправке: {e}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+                    [btn(text="◀️ Назад", callback_data="admin_menu")]
                 ]),
             )
             await _clear_broadcast_fsm_keep_pin(state)
@@ -1849,12 +1745,12 @@ async def broadcast_send(message: types.Message, state: FSMContext):
         session.close()
 
         row1 = [
-            InlineKeyboardButton(text="📈 Журнал рассылок", callback_data="admin_broadcast_log_0"),
+            btn(text="📈 Журнал рассылок", callback_data="admin_broadcast_log_0"),
         ]
         if campaign_id:
             row1.insert(
                 0,
-                InlineKeyboardButton(
+                btn(
                     text=f"📋 Кампания #{campaign_id}",
                     callback_data=f"admin_broadcast_detail_{campaign_id}",
                 ),
@@ -1862,7 +1758,7 @@ async def broadcast_send(message: types.Message, state: FSMContext):
         detail_btn = InlineKeyboardMarkup(
             inline_keyboard=[
                 row1,
-                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")],
+                [btn(text="◀️ Назад", callback_data="admin_menu")],
             ]
         )
         if campaign_id:
@@ -1924,8 +1820,8 @@ async def broadcast_send(message: types.Message, state: FSMContext):
             f"{extra}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(text="📈 Аналитика", callback_data="admin_broadcast_log_0"),
-                    InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu"),
+                    btn(text="📈 Аналитика", callback_data="admin_broadcast_log_0"),
+                    btn(text="◀️ Назад", callback_data="admin_menu"),
                 ]
             ]),
         )
@@ -2008,7 +1904,7 @@ async def cancel_broadcast_callback(callback: types.CallbackQuery, state: FSMCon
     await callback.message.edit_text(
         "⏹ Рассылка отменена.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+            [btn(text="◀️ Назад", callback_data="admin_menu")]
         ])
     )
     await callback.answer()
@@ -2016,14 +1912,19 @@ async def cancel_broadcast_callback(callback: types.CallbackQuery, state: FSMCon
 
 @router.message(Command("cancel"))
 async def cancel_command(message: types.Message, state: FSMContext):
-    """Отмена любой операции"""
+    """Отмена операции (только админ)."""
+    from aiogram.dispatcher.event.bases import SkipHandler
+
+    if not is_admin(message.from_user.id):
+        raise SkipHandler()
+
     current_state = await state.get_state()
     if current_state:
         await state.clear()
         await message.answer(
             "⏹ Операция отменена.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="◀️ Назад", callback_data="admin_menu")]
+                [btn(text="◀️ Назад", callback_data="admin_menu")]
             ])
         )
     else:

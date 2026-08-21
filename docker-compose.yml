@@ -1,8 +1,7 @@
 # Тома:
-#   pgdata       — данные PostgreSQL (переживают перезапуск контейнеров)
-#   twt_uploads  — загруженные файлы бота (UPLOADS_DIR)
+#   pgdata — данные PostgreSQL (переживают перезапуск контейнеров)
 #
-# БД: сервис db. Бот и API подключаются по DATABASE_URL → host db:5432 (внутри сети Docker).
+# БД: сервис db. Бот подключается по DATABASE_URL → host db:5432 (внутри сети Docker).
 # С ноутбука (DBeaver и т.п.): host = IP сервера, port = POSTGRES_PORT (см. .env).
 
 services:
@@ -33,47 +32,11 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-twt}:${POSTGRES_PASSWORD:-change_me_in_env}@db:5432/${POSTGRES_DB:-twt_bot}
-      UPLOADS_DIR: /data/uploads
-    volumes:
-      - twt_uploads:/data/uploads
+      APP_ENV: ${APP_ENV:-production}
     depends_on:
       db:
         condition: service_healthy
-    restart: unless-stopped
-
-  api:
-    build:
-      context: .
-      dockerfile: webapp/backend/Dockerfile
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-twt}:${POSTGRES_PASSWORD:-change_me_in_env}@db:5432/${POSTGRES_DB:-twt_bot}
-    depends_on:
-      db:
-        condition: service_healthy
-      bot:
-        condition: service_started
-    restart: unless-stopped
-    expose:
-      - "8001"
-
-  web:
-    build:
-      context: .
-      dockerfile: webapp/frontend/Dockerfile
-      args:
-        REACT_APP_API_URL: ${REACT_APP_API_URL}
-        REACT_APP_WEBAPP_DOMAIN: ${WEBAPP_DOMAIN}
-    env_file: .env
-    environment:
-      WEBAPP_DOMAIN: ${WEBAPP_DOMAIN}
-    # 8080 на хосте: системный nginx (80/443) проксирует сюда; не занимаем :80
-    ports:
-      - "127.0.0.1:8080:80"
-    depends_on:
-      - api
     restart: unless-stopped
 
 volumes:
   pgdata:
-  twt_uploads:
