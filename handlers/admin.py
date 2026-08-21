@@ -821,9 +821,11 @@ ADMIN_HOME_TEXT = (
 
 @router.message(Command("admin"))
 async def admin_command(message: types.Message, state: FSMContext):
-    """Команда /admin."""
+    """Команда /admin. Для не-админов — как /start."""
     if not is_admin(message.from_user.id):
-        await message.answer("Нет доступа.")
+        from handlers.start import cmd_start
+
+        await cmd_start(message, state)
         return
 
     st = await state.get_state()
